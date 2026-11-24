@@ -2,6 +2,32 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 24-11-2026 · Correcciones de la auditoría (parte 2)
+
+Se corrigió todo lo que quedaba del informe parcial (medios y bajos):
+
+- **Botón atrás y recarga:** el botón atrás del navegador (o el gesto de Android) vuelve a la pantalla anterior en vez de salir de la app, y al recargar se vuelve a la misma pantalla (conteo, reporte, bitácora), si la persona tiene permiso.
+- **ABC con costos incompletos:** una desviación sin costo ya no queda al final como C (valía $0). Se marca "sin costo", va primero y cuenta como A; el indicador ABC dice cuántas son.
+  - *Decisión:* sin costo no se puede saber cuánto vale, así que la QF la mira primero. Revisar con el negocio si prefieren otra regla.
+- **Deshacer** devuelve un producto agregado que se había bajado a 0, y solo queda en la bitácora cuando de verdad deshizo algo.
+- **Montos en pesos sin decimales** y con el signo adelante (-$ 76.720); el redondeo es igual para faltantes y sobrantes.
+- **Fechas dd-mm-aaaa** también en los nombres por defecto ("Pedido 24-11-2026") y en la fecha del reporte de SPOS.
+- La lista de inicio cuenta las desviaciones finales (con lo corregido por la QF), igual que el reporte, también con servidor.
+- Con servidor, los botones "Cargar ejemplo" piden confirmar (crean datos ficticios en la base real).
+- Inicio no se muestra antes de entrar; "Nuevo pedido" y "Nuevo inventario" no hacen nada sin sesión.
+- Eliminar un documento muestra su nombre y estado y avisa que no se puede deshacer; si está aprobado pide escribir ELIMINAR. Eliminar usuario muestra sus datos y el botón tiene nombre para lectores de pantalla.
+- Al auxiliar, los productos agregados se muestran con estilo neutro (sin ícono de alerta que delate un lote distinto).
+- "Unidades por escaneo" solo acepta enteros.
+- El escáner explica que para sumar otra caja igual hay que sacar el código del recuadro.
+- Los botones de subir archivo y "Foto" se pueden usar con el teclado (Tab y Enter).
+- Textos: "la QF" en toda la app; el reporte de un pedido se llama "Diferencias del pedido"; a la QF se le pide al administrador cargar costos o maestro (no se le dice que lo haga ella).
+- Diseño: Roboto con todos los pesos usados (600 y 800), botones con Roboto, nombre completo en la vista previa del pedido, acciones de usuarios alineadas, 5 indicadores del maestro en una fila, barra inferior del ancho del contenido en escritorio, columnas de la bitácora más legibles, CSS duplicado o sin uso eliminado.
+- Encabezado del reporte sin "· —" al final; duración calculada con los tramos.
+
+**Pruebas:** 76 en `smoke_api.sh` y 23 en `navegador_auditoria.js`.
+
+**Sin cambiar (decisión pendiente):** el nombre "Revisión de Pedidos" de la marca, aunque la mitad del uso es inventario.
+
 ## 24-11-2026 · Correcciones de la auditoría (parte 1)
 
 Se corrigieron los errores críticos y altos del informe parcial de auditoría (7 de 30 agentes) y varios medios.
@@ -39,7 +65,7 @@ Se corrigieron los errores críticos y altos del informe parcial de auditoría (
 
 **Pruebas:** 22 pruebas nuevas en `smoke_api.sh` (75 en total) y una prueba de navegador nueva, `servidor/tests/navegador_auditoria.js` (17 comprobaciones con dos tablets, sesión vencida, bitácora, sin señal y reabrir).
 
-**Pendiente de la auditoría:** ABC con costos incompletos, "Deshacer" tras bajar a 0, botón atrás del navegador, detalles visuales menores, y los 23 agentes que no alcanzaron a correr.
+**Pendiente de la auditoría:** los 23 agentes que no alcanzaron a correr (ver parte 2 para el resto).
 
 ## 20-11-2026 · Tiempo del conteo más claro
 

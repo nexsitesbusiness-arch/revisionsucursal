@@ -113,6 +113,11 @@ check "Cambiar la clave cierra las otras sesiones del usuario" "$(call qf2b GET 
 check "La sesión donde se cambió sigue abierta" "$(call qf2a GET documentos.php)" 200
 call qf2a POST logout.php >/dev/null
 check "Sesión terminada: un cambio responde 401 (no 403) y trae token nuevo" "$(curl -s -o "$T/out" -w '%{http_code}' -b "$T/qf2a" -c "$T/qf2a" -X PUT -H 'Content-Type: application/json' -H 'X-CSRF-Token: viejo' --data '{}' "$BASE/api/documentos.php?id=docaud003")$(grep -c '"csrf":"[a-f0-9]' "$T/out")" 4011
+DOC4='{"documento":{"id":"docaud004","tipo":"inventario","nombre":"Corregida","sucursal":"CL0099 CENTRO","items":[{"id":"c1","producto":"C","cantidad":5,"precio":100}]}}'
+call admin POST documentos.php "$DOC4" >/dev/null; v=$(ver)
+call aux PUT 'documentos.php?id=docaud004' "{\"version\":$v,\"documento\":{\"counts\":{\"c1\":3},\"finishedAt\":1}}" >/dev/null; v=$(ver)
+call qf PUT 'documentos.php?id=docaud004' "{\"version\":$v,\"documento\":{\"review\":{\"c1\":{\"decision\":\"corregida\",\"cantidad\":5,\"obs\":\"estaban en bodega\"}}}}" >/dev/null
+check "La lista cuenta la desviación final (corregida por la QF), igual que el reporte" "$(call qf GET documentos.php >/dev/null; grep -o '"id":"docaud004"[^}]*' "$T/out" | grep -c '"desviaciones":0')" 1
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429

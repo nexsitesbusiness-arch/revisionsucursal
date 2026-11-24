@@ -12,7 +12,7 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Roboto+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700;800;900&family=Roboto+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -88,7 +88,7 @@
           </form>
           <div class="login-foot" id="setupImport" hidden>
             <p class="small muted center">¿Ya tienes la app configurada en otro equipo?</p>
-            <label class="btn ghost wide"><svg class="ic"><use href="#i-upload"/></svg> Importar configuración
+            <label class="btn ghost wide" tabindex="0" role="button"><svg class="ic"><use href="#i-upload"/></svg> Importar configuración
               <input type="file" id="fileConfigSetup" accept=".json" hidden></label>
           </div>
           <p class="small muted center" id="loginDemo" hidden></p>
@@ -113,15 +113,15 @@
       <div class="page-head">
         <div><span class="kicker">Administración</span><h2 class="page-title">Maestro de productos</h2></div>
         <div class="actions">
-          <label class="btn"><svg class="ic"><use href="#i-upload"/></svg> Subir costos (Excel)
+          <label class="btn" tabindex="0" role="button"><svg class="ic"><use href="#i-upload"/></svg> Subir costos (Excel)
             <input type="file" id="filePrices" accept=".xlsx,.xls,.csv" hidden></label>
-          <label class="btn primary"><svg class="ic"><use href="#i-upload"/></svg> Subir maestro (Excel)
+          <label class="btn primary" tabindex="0" role="button"><svg class="ic"><use href="#i-upload"/></svg> Subir maestro (Excel)
             <input type="file" id="fileCatalog" accept=".xlsx,.xls,.csv" hidden></label>
         </div>
       </div>
       <p class="muted small">El maestro relaciona el código de material con el código de barras (EAN). Con él, al escanear una caja la app sabe qué producto es, en pedidos y en inventarios. Los <b>costos</b> (Excel con Material y Precio o Costo) permiten ordenar las desviaciones por valor (ABC).</p>
       <div id="catalogStatus" class="load-status" hidden></div>
-      <div class="kpis" id="catalogStats"></div>
+      <div class="kpis five" id="catalogStats"></div>
       <div class="search-row">
         <label class="search"><svg class="ic"><use href="#i-search"/></svg>
           <input type="search" id="catalogSearch" placeholder="Buscar por nombre, material o código de barras" autocomplete="off"></label>
@@ -138,7 +138,7 @@
         <h3 class="card-title">Reporte de inventario de SPOS</h3>
         <p class="muted">Descarga desde <b>SPOS</b> el reporte de inventario de la sucursal en <b>PDF</b> y súbelo aquí (también sirve en Excel). La app toma la sucursal, la fecha y, por cada producto, el código, el nombre, la categoría y la cantidad del sistema. El auxiliar no verá esas cantidades.</p>
         <div class="actions">
-          <label class="btn primary"><svg class="ic"><use href="#i-upload"/></svg> Subir reporte
+          <label class="btn primary" tabindex="0" role="button"><svg class="ic"><use href="#i-upload"/></svg> Subir reporte
             <input type="file" id="fileInventory" accept=".pdf,.xlsx,.xls,.csv,application/pdf" hidden></label>
         </div>
         <div id="invStatus" class="load-status" hidden></div>
@@ -175,14 +175,14 @@
     </section>
 
     <!-- INICIO -->
-    <section id="view-home" class="view">
+    <section id="view-home" class="view" hidden>
       <div class="page-head">
         <div>
           <span class="kicker" id="homeKicker">Inicio</span>
           <h2 class="page-title">Pedidos e inventarios</h2>
         </div>
         <div class="actions">
-          <label class="btn local-only">
+          <label class="btn local-only" tabindex="0" role="button">
             <svg class="ic"><use href="#i-folder"/></svg> Abrir pedido recibido
             <input type="file" id="fileOpenOrder" accept=".json,.pedido" hidden>
           </label>
@@ -219,11 +219,11 @@
         <h3 class="card-title">Productos</h3>
         <p class="muted">Sube el pedido en <b>Excel, CSV, Word o PDF</b>, o saca una <b>foto de la hoja</b>. Columnas que se reconocen: <b>código</b> de barras, <b>producto</b>, <b>lote</b>, <b>precio</b>, <b>cantidad</b> y, si quieres, <b>vencimiento</b>.</p>
         <div class="actions">
-          <label class="btn primary">
+          <label class="btn primary" tabindex="0" role="button">
             <svg class="ic"><use href="#i-upload"/></svg> Subir archivo
             <input type="file" id="fileExcel" accept=".xlsx,.xls,.csv,.txt,.docx,.doc,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
           </label>
-          <label class="btn">
+          <label class="btn" tabindex="0" role="button">
             <svg class="ic"><use href="#i-camera"/></svg> Foto de la hoja
             <input type="file" id="fileFoto" accept="image/*" hidden>
           </label>
@@ -313,12 +313,12 @@
             <input type="search" id="search" placeholder="Buscar producto, código o lote" autocomplete="off">
           </label>
           <button class="btn primary" id="btnScan"><svg class="ic"><use href="#i-scan"/></svg> Escanear</button>
-          <label class="btn" id="btnScanPhoto" title="Leer el código desde una foto"><svg class="ic"><use href="#i-camera"/></svg><span class="long"> Foto</span>
+          <label class="btn" id="btnScanPhoto" title="Leer el código desde una foto" tabindex="0" role="button"><svg class="ic"><use href="#i-camera"/></svg><span class="long"> Foto</span>
             <input type="file" id="fileScanPhoto" accept="image/*" capture="environment" hidden></label>
         </div>
         <div class="options-row">
           <label class="inline small"><span class="long">Unidades por escaneo</span><span class="short">Unid./escaneo</span>
-            <input type="number" id="scanQty" value="1" min="1" class="tiny">
+            <input type="number" id="scanQty" value="1" min="1" step="1" inputmode="numeric" class="tiny">
           </label>
           <select id="catFilter" class="sel-sm" hidden aria-label="Filtrar por categoría"></select>
           <label class="inline small"><input type="checkbox" id="onlyPending"> <span class="long">Solo sin contar</span><span class="short">Pendientes</span></label>

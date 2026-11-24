@@ -96,6 +96,30 @@ const sql = (q) => execSync(`mysql --default-character-set=utf8mb4 revision -N -
   const st = await lo.evaluate(() => { const d = JSON.parse(localStorage.getItem('revision-pedidos-v1') || localStorage.getItem(Object.keys(localStorage).find((k) => /pedidos/.test(k)))); const o = d.orders[0]; return { v: !!o.verifiedAt, rev: Object.keys(o.review || {}).length, obs: !!o.obsCierre }; });
   ok(!st.v && st.rev === 0 && !st.obs, `al reabrir se borran aprobación (${st.v}), revisiones (${st.rev}) y observación (${st.obs})`);
 
+  // 9) Botón atrás del navegador y recargar en la misma pantalla (sin servidor).
+  await lo.goBack(); await lo.waitForTimeout(500);
+  ok(!(await lo.isVisible('#view-count')), 'el botón atrás vuelve a la pantalla anterior (no se queda en el conteo)');
+  await lo.goForward(); await lo.waitForTimeout(500);
+  await lo.reload(); await lo.waitForTimeout(1500);
+  ok(await lo.isVisible('#view-count'), 'al recargar se vuelve a la misma pantalla (conteo)');
+
+  // 10) Deshacer devuelve un producto agregado que se había bajado a 0.
+  await lo.evaluate(() => { window.__app.processCode('7790009999990'); }); // abre el diálogo: no se espera su respuesta
+  await lo.waitForSelector('#dlg[open]'); await lo.fill('#dlgBody [name=producto]', 'PRODUCTO EXTRA DE PRUEBA'); await lo.click('#dlgActions .primary'); await lo.waitForTimeout(300);
+  await lo.click('#extrasBox li:has-text("PRODUCTO EXTRA DE PRUEBA") [data-xact=dec]'); await lo.waitForTimeout(300);
+  ok(!(await lo.isVisible('#extrasBox li:has-text("PRODUCTO EXTRA DE PRUEBA")')), 'al bajar a 0 el agregado sale de la lista');
+  await lo.click('#btnUndo'); await lo.waitForTimeout(300);
+  ok(await lo.isVisible('#extrasBox li:has-text("PRODUCTO EXTRA DE PRUEBA")'), 'Deshacer lo devuelve a la lista');
+
+  // 11) ABC con costos incompletos y montos en pesos.
+  const abc = await lo.evaluate(() => {
+    const rows = [{ id: 'a', difAux: -100, valorAux: 0, precio: 0 }, { id: 'b', difAux: -1, valorAux: -50000, precio: 50000 }, { id: 'c', difAux: -1, valorAux: -100, precio: 100 }];
+    const r = window.__app.classifyABC(rows);
+    return { a: rows[0].abc, sc: r.sinCosto, neg: window.__app.clp(-76720.4), mitad: window.__app.clp(-2.5) + ' ' + window.__app.clp(2.5) };
+  });
+  ok(abc.a === 'A' && abc.sc === 1, `una desviación sin costo no queda al final en C (clase ${abc.a}, sin costo ${abc.sc})`);
+  ok(abc.neg === '-$ 76.720' && abc.mitad === '-$ 3 $ 3', `montos en pesos: ${abc.neg} · ${abc.mitad}`);
+
   ok(errs.length === 0, 'sin errores en la página ' + errs.join(' | '));
   await b.close(); process.exit(fails ? 1 : 0);
 })();

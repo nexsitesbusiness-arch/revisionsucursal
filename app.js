@@ -13,7 +13,12 @@
   const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   // Montos en pesos chilenos: separador de miles y sin decimales salvo que los tenga.
-  const fmtMoney = (n) => (Number(n) || 0).toLocaleString('es-CL', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  // CLP sin decimales; el redondeo es igual para faltantes y sobrantes (-2,5 → -3, 2,5 → 3).
+  const roundCLP = (n) => { const v = Number(n) || 0; return Math.sign(v) * Math.round(Math.abs(v)); };
+  const fmtMoney = (n) => roundCLP(n).toLocaleString('es-CL');
+  // Monto con signo adelante: -$ 76.720 (no $ -76.720).
+  const clp = (n) => { const v = roundCLP(n); return (v < 0 ? '-$ ' : '$ ') + Math.abs(v).toLocaleString('es-CL'); };
+  const hoy = () => fmtDate(Date.now()).slice(0, 10); // dd-mm-aaaa en hora de Santiago
   // Fechas en hora de Santiago, formato dd-mm-aaaa HH:MM.
   const TZ = 'America/Santiago';
   function fmtDate(ts, withSec = false) {
@@ -209,7 +214,7 @@
           replaceDoc(srv);
           keepPending();
           if (!$('#view-count').hidden) { $('#view-count').hidden = true; openOrder(id); }
-          info('El conteo ya fue cerrado', 'Otro equipo finalizó este conteo. Lo último que registraste aquí no se pudo guardar; si faltaba algo, avísale al QF para que lo revise.');
+          info('El conteo ya fue cerrado', 'Otro equipo finalizó este conteo. Lo último que registraste aquí no se pudo guardar; si faltaba algo, avísale a la QF para que lo revise.');
           return false;
         }
         // Otro equipo guardó antes: se une lo de ambos y se vuelve a guardar.
@@ -320,8 +325,47 @@
     $('#title').textContent = title || '';
     if (view !== 'count') stopScanner();
     window.scrollTo(0, 0);
+    // Historial: el botón atrás del navegador (o el gesto de Android) vuelve a la pantalla anterior,
+    // y al recargar se vuelve a la misma pantalla.
+    if (me && view !== 'login') {
+      const st = { view, docId: current ? current.id : null };
+      const h = history.state || {};
+      if (!navegando && (h.view !== st.view || h.docId !== st.docId)) history.pushState(st, '', location.pathname + location.search);
+      try { sessionStorage.setItem(VISTA_KEY, JSON.stringify(st)); } catch (e) { /* sin almacenamiento */ }
+    }
   }
+  const VISTA_KEY = 'revision-vista';
+  let navegando = false;
+  // Abre una pantalla guardada en el historial (solo si la persona tiene permiso para verla).
+  async function irA(st) {
+    if (!me || !st || !st.view) return renderHome();
+    navegando = true;
+    try {
+      const doc = st.docId && getOrder(st.docId);
+      if (['order', 'count', 'results'].includes(st.view) && doc) {
+        await openOrder(st.docId);
+        if (!current) return;
+        if (st.view === 'count' && !current.finishedAt) startCount();
+        else if (st.view === 'results' && isStaff()) renderResults();
+      } else if (st.view === 'log' && isStaff()) renderLog();
+      else if (st.view === 'users' && isAdmin()) renderUsers();
+      else if (st.view === 'catalog' && isAdmin()) renderCatalog();
+      else renderHome();
+    } finally { navegando = false; }
+  }
+  window.addEventListener('popstate', (e) => {
+    if (!me) return;
+    if ($('#dlg').open) $('#dlg').close('');
+    irA(e.state);
+  });
   $('#btnHome').onclick = () => { if (me) renderHome(); };
+  // Botones de subir archivo (label con input oculto): también se activan con Enter o Espacio.
+  document.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('label.btn[role=button]')) {
+      const inp = e.target.querySelector('input[type=file]');
+      if (inp) { e.preventDefault(); inp.click(); }
+    }
+  });
 
   // ---------- Bitácora ----------
   // Registra una acción del usuario actual. Nunca incluye contraseñas.
@@ -447,7 +491,7 @@
     $('#homeStats').innerHTML = !isStaff() ? `
       <div class="kpi"><div class="l">Por contar</div><div class="v">${st.filter((x) => x.key === 'new').length}</div><div class="s">sin empezar</div></div>
       <div class="kpi"><div class="l">En conteo</div><div class="v">${st.filter((x) => x.key === 'counting').length}</div><div class="s">empezados</div></div>
-      <div class="kpi ok"><div class="l">Finalizados</div><div class="v">${done}</div><div class="s">entregados al QF</div></div>` : `
+      <div class="kpi ok"><div class="l">Finalizados</div><div class="v">${done}</div><div class="s">entregados a la QF</div></div>` : `
       <div class="kpi"><div class="l">Documentos</div><div class="v">${db.orders.length}</div><div class="s">${db.orders.length - nInv} pedidos · ${nInv} inventarios</div></div>
       <div class="kpi"><div class="l">En revisión</div><div class="v">${open}</div><div class="s">abiertos</div></div>
       <div class="kpi ok"><div class="l">Cerrados</div><div class="v">${done}</div><div class="s">conteos terminados</div></div>
@@ -458,7 +502,12 @@
       list.innerHTML = `<div class="empty">Todavía no hay pedidos ni inventarios. ${isAdmin() ? 'Usa <b>Nuevo pedido</b> o <b>Nuevo inventario</b>, o abre el enlace o archivo que te enviaron.' : isStaff() ? 'Para tomar inventario, descarga de SPOS el reporte de inventario en PDF y usa <b>Nuevo inventario</b>.' : 'Cuando la QF cargue un inventario o llegue un pedido, aparecerá aquí.'}
         ${isAdmin() ? `<div class="actions" style="justify-content:center;margin-top:14px;flex-wrap:wrap"><button class="btn primary" id="btnDemoFull">${ic('box')} Cargar ejemplo (Cefalmin y Naproxeno)</button><button class="btn" id="btnDemo">${ic('box')} Cargar pedido de ejemplo</button></div>
           <p class="small muted center" style="margin-top:8px">El ejemplo con Cefalmin y Naproxeno carga el maestro con costos, un inventario de CL0099 CENTRO y un pedido, listos para escanear.</p>` : ''}</div>`;
+      // Con servidor, los ejemplos quedan en la base real: se pide confirmar.
+      const okDemo = async () => !SERVER || window.REVISION_DEMO || (await ask({ title: '¿Cargar datos de ejemplo?',
+        html: '<p>Se crearán documentos <b>ficticios</b> en el sistema real (sucursal CL0099 CENTRO), visibles para el administrador y para esa sucursal. Úsalo solo para probar; después puedes eliminarlos.</p>',
+        buttons: [{ label: 'Cancelar', value: '' }, { label: 'Sí, cargar ejemplo', value: 'ok', cls: 'primary' }] })).value === 'ok';
       if ($('#btnDemoFull')) $('#btnDemoFull').onclick = async () => {
+        if (!(await okDemo())) return;
         const before = db.orders.length;
         createDemo();
         const nuevos = db.orders.slice(before);
@@ -470,6 +519,7 @@
         renderHome(true);
       };
       if ($('#btnDemo')) $('#btnDemo').onclick = async () => {
+        if (!(await okDemo())) return;
         let o = createSamplePedido();
         if (SERVER) {
           db.orders = db.orders.filter((x) => x !== o);
@@ -522,7 +572,7 @@
       ['7790001000042', 'Omeprazol 20 mg x 14 caps', 'OM1120', 4.25, 20, '2027-03-31'],
       ['7790001000059', 'Alcohol en gel 250 ml', 'AG0915', 1.9, 40, '2028-01-31'],
     ].map(([codigo, producto, lote, precio, cantidad, vencimiento]) => ({ id: uid(), codigo, producto, lote, precio, cantidad, vencimiento }));
-    const o = newOrder({ nombre: 'Pedido de ejemplo', sucursal: 'Sucursal Centro', items });
+    const o = newOrder({ nombre: 'Pedido de ejemplo', sucursal: SERVER ? DEMO_SUC : 'Sucursal Centro', items });
     db.orders.push(o);
     if (!SERVER) save();
     return o;
@@ -549,7 +599,7 @@
   // Solo tema claro (estándar del proyecto). Se limpia la preferencia antigua de modo oscuro.
   try { localStorage.removeItem('revision-tema'); } catch (e) { /* sin almacenamiento */ }
 
-  $('#btnNewOrder').onclick = () => startLoad();
+  $('#btnNewOrder').onclick = () => { if (me) startLoad(); };
   $('#fileOpenOrder').onchange = async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -806,7 +856,7 @@
     if (!draft.length) return setLoadStatus('Agrega al menos un producto antes de guardar.', 'err');
     if (draft.some((i) => !i.producto || !(i.cantidad > 0))) return setLoadStatus('Hay productos sin nombre o sin cantidad. Corrígelos o quítalos antes de guardar.', 'err');
     const o = newOrder({
-      nombre: $('#orderName').value.trim() || 'Pedido ' + new Date().toLocaleDateString('es'),
+      nombre: $('#orderName').value.trim() || 'Pedido ' + hoy(),
       sucursal: $('#orderBranch').value.trim(),
       items: draft.map(({ revisar, ...i }) => i),
     });
@@ -842,7 +892,7 @@
     $('#orderMeta').textContent = `${T(current).Doc}${current.sucursal ? ' · ' + current.sucursal : ''}${current.fechaSistema ? ' · reporte al ' + current.fechaSistema : ''} · ${current.items.length} productos`;
     $('#shareWhat').textContent = current.tipo === 'inventario' ? 'del sistema' : 'enviadas';
     const x = orderStatus(current);
-    $('#orderProgress').textContent = current.finishedAt ? `Finalizado ${fmtDate(current.finishedAt)}${current.contadoPor ? ' · contó ' + current.contadoPor : ''}${current.verifiedAt ? ' · aprobado por ' + (current.verifiedBy || 'QF') : isStaff() ? ' · por verificar' : ' · en revisión del QF'}`
+    $('#orderProgress').textContent = current.finishedAt ? `Finalizado ${fmtDate(current.finishedAt)}${current.contadoPor ? ' · contó ' + current.contadoPor : ''}${current.verifiedAt ? ' · aprobado por ' + (current.verifiedBy || 'QF') : isStaff() ? ' · por verificar' : ' · en revisión de la QF'}`
       : x.counted ? `${x.counted} de ${current.items.length} productos contados` : 'Aún sin contar';
     $('#orderBar').style.width = (current.finishedAt ? 100 : current.items.length ? (x.counted / current.items.length) * 100 : 0) + '%';
     $('#btnStartCount').innerHTML = ic('scan') + (current.finishedAt ? (isStaff() ? ' Reabrir conteo' : ' Conteo finalizado') : x.counted ? ' Seguir contando' : ' ' + T(current).contar);
@@ -902,9 +952,14 @@
     audit('Descargó archivo del documento');
   };
   $('#btnDeleteOrder').onclick = async () => {
-    const r = await ask({ title: `¿Eliminar este ${T(current).doc}?`, html: '<p>Se borrará también el conteo y sus fotos.</p>',
+    const estado = current.verifiedAt ? `aprobado por ${esc(current.verifiedBy || 'la QF')}` : current.finishedAt ? 'con el conteo terminado' : Object.keys(current.counts || {}).length ? 'con conteo en curso' : 'sin contar';
+    const r = await ask({ title: `¿Eliminar este ${T(current).doc}?`,
+      html: `<p><b>${esc(current.nombre)}</b>${current.sucursal ? ' · ' + esc(current.sucursal) : ''} · ${estado}.</p>
+        <p>Se borrará también el conteo, las revisiones y sus fotos. <b>No se puede deshacer.</b> Lo que pasó queda en la bitácora.</p>
+        ${current.verifiedAt ? '<label>Para confirmar, escribe ELIMINAR<input name="conf" autocomplete="off"></label>' : ''}`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Eliminar', value: 'del', cls: 'danger' }] });
     if (r.value !== 'del') return;
+    if (current.verifiedAt && String(r.fields.conf || '').trim().toUpperCase() !== 'ELIMINAR') return info('No se eliminó', 'Para eliminar un documento aprobado escribe ELIMINAR.');
     if (SERVER) {
       try { await api('documentos.php?id=' + encodeURIComponent(current.id), { method: 'DELETE' }); }
       catch (e) { return info('No se eliminó', esc(e.message)); }
@@ -1024,8 +1079,8 @@
         <label>Nota<textarea name="nota" rows="2" placeholder="Ej: caja aplastada, 3 unidades rotas">${esc(ev.nota)}</textarea></label>
         <div class="thumbs edit" id="evPhotos"></div>
         <div class="actions">
-          <label class="btn sm">${ic('camera')} Tomar foto<input type="file" accept="image/*" capture="environment" hidden id="evCam"></label>
-          <label class="btn sm">${ic('upload')} Subir de la galería<input type="file" accept="image/*" multiple hidden id="evGal"></label>
+          <label class="btn sm" tabindex="0" role="button">${ic('camera')} Tomar foto<input type="file" accept="image/*" capture="environment" hidden id="evCam"></label>
+          <label class="btn sm" tabindex="0" role="button">${ic('upload')} Subir de la galería<input type="file" accept="image/*" multiple hidden id="evGal"></label>
         </div>`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
     const box = $('#evPhotos');
@@ -1083,11 +1138,11 @@
   function startCount() {
     if (current.finishedAt) {
       if (!isStaff()) {
-        info('Conteo finalizado', 'Este conteo ya fue entregado. Lo revisa el QF; si hay que recontar algo, te lo indicará.');
+        info('Conteo finalizado', 'Este conteo ya fue entregado. Lo revisa la QF; si hay que recontar algo, te lo indicará.');
         return;
       }
       if (current.verifiedAt && !isAdmin()) {
-        info(`${T(current).Doc} aprobado`, `Fue aprobado por ${esc(current.verifiedBy || 'el QF')}. Solo un administrador puede reabrirlo.`).then(() => renderResults());
+        info(`${T(current).Doc} aprobado`, `Fue aprobado por ${esc(current.verifiedBy || 'la QF')}. Solo un administrador puede reabrirlo.`).then(() => renderResults());
         return;
       }
       ask({ title: 'Este conteo ya fue terminado',
@@ -1271,21 +1326,26 @@
   $('#countList').addEventListener('focusin', (e) => { if (e.target.classList.contains('qty')) e.target.select(); });
 
   $('#btnUndo').onclick = () => {
-    if (current.log.length) audit('Deshizo el último registro');
     const last = current.log.pop();
     if (!last) return flash('Nada para deshacer', 'info');
+    let nombre = '';
     if (last.t === 'i') {
       const item = current.items.find((i) => i.id === last.id);
-      if (item) { setCount(item, last.prev, { log: false }); flash(`Deshecho: ${item.producto}`, 'info'); }
+      if (item) { setCount(item, last.prev, { log: false }); nombre = item.producto; }
     } else if (last.t === 'e') {
-      const ex = current.extras.find((x) => x.id === last.id);
+      let ex = current.extras.find((x) => x.id === last.id);
+      // Si se había bajado a 0 (y salió de la lista), se devuelve con su cantidad anterior.
+      if (!ex && last.copia && last.prev > 0) { ex = { ...last.copia }; current.extras.push(ex); }
       if (ex) {
         ex.cantidad = last.prev;
         if (!ex.cantidad) current.extras = current.extras.filter((x) => x !== ex);
-        save(); renderExtras(); renderProgress();
-        flash('Deshecho: ' + ex.producto, 'info');
+        renderExtras(); renderProgress();
+        nombre = ex.producto;
       }
     }
+    if (!nombre) return flash('No se pudo deshacer: ese registro ya no existe', 'info');
+    audit('Deshizo el último registro', { producto: nombre });
+    flash('Deshecho: ' + nombre, 'info');
     save();
   };
 
@@ -1308,9 +1368,10 @@
   function renderExtras() {
     const box = $('#extrasBox');
     if (!current.extras.length) { box.innerHTML = ''; return; }
-    box.innerHTML = `<h3 class="section-title">${ic('alert')} ${isStaff() ? (current.tipo === 'inventario' ? 'Encontrados que no figuran en el sistema' : 'Recibidos que no estaban en el pedido') : 'Agregados por ti'}</h3>
-      <div class="card"><ul class="items">${current.extras.map((x) => `<li class="item extra" data-xid="${x.id}">
-        <span class="st">${ic('alert')}</span>
+    const st = isStaff();
+    box.innerHTML = `<h3 class="section-title">${ic(st ? 'alert' : 'plus')} ${isStaff() ? (current.tipo === 'inventario' ? 'Encontrados que no figuran en el sistema' : 'Recibidos que no estaban en el pedido') : 'Agregados por ti'}</h3>
+      <div class="card"><ul class="items">${current.extras.map((x) => `<li class="item ${st ? 'extra' : 'extra-aux'}" data-xid="${x.id}">
+        <span class="st">${ic(st ? 'alert' : 'check')}</span>
         <div class="info"><div class="name">${esc(x.producto)}</div>
           <div class="meta">${[x.codigo && `<span class="mono">${esc(x.codigo)}</span>`, x.lote && `Lote <b class="mono">${esc(x.lote)}</b>`, isStaff() && esc(x.motivo)].filter(Boolean).join(' · ')}</div></div>
         ${evButton(current, x.id, 'data-xact')}
@@ -1323,7 +1384,8 @@
   function changeExtra(xid, fn) {
     const ex = current.extras.find((x) => x.id === xid);
     if (!ex) return;
-    current.log.push({ t: 'e', id: ex.id, prev: ex.cantidad });
+    // Se guarda una copia: si baja a 0 se quita de la lista, y "Deshacer" lo puede devolver.
+    current.log.push({ t: 'e', id: ex.id, prev: ex.cantidad, copia: { ...ex } });
     const antes = ex.cantidad;
     ex.cantidad = Math.max(0, Math.round(fn(ex.cantidad)));
     audit('Cambió cantidad de producto agregado', { producto: ex.producto, sku: ex.sku || ex.codigo || null, detalle: `${antes} → ${ex.cantidad}` });
@@ -1390,7 +1452,7 @@
   }
 
   async function processCode(raw) {
-    const amount = Math.max(1, parseNum($('#scanQty').value) || 1);
+    const amount = Math.max(1, Math.round(parseNum($('#scanQty').value)) || 1);
     const gs1 = GS1.parse(raw);
     const code = normCode(gs1 ? gs1.gtin : raw);
     const scannedLote = gs1 ? gs1.lote : '';
@@ -1565,7 +1627,12 @@
     const now = Date.now();
     const same = text === lastCode && now - lastTime < 1000;
     lastCode = text; lastTime = now;
-    if (!same) handleCode(text);
+    if (!same) {
+      handleCode(text);
+      // Cada caja suma una vez mientras siga a la vista: se explica en pantalla después de la primera lectura.
+      const stx = $('#scanStatus');
+      if (stx) stx.textContent = 'Listo. Para sumar otra caja igual, saca el código del recuadro y muestra la siguiente. Varias iguales: usa "Unidades por escaneo" o "Foto".';
+    }
   }
 
   // Errores de la cámara en palabras simples (el navegador los entrega en inglés).
@@ -1668,7 +1735,7 @@
     return { it, code };
   }
   async function countFromPhoto(codes) {
-    const per = Math.max(1, parseNum($('#scanQty').value) || 1);
+    const per = Math.max(1, Math.round(parseNum($('#scanQty').value)) || 1);
     const groups = new Map();
     for (const c of codes) {
       const { it, code } = itemForCode(c.text);
@@ -1699,7 +1766,7 @@
       const r = await ask({ title: '¿Terminaste de contar?',
         html: `<p>${pending ? `Hay <b>${pending}</b> ${pending === 1 ? 'producto' : 'productos'} sin contar; se tomarán como <b>${T(current).cero}</b>.` : 'Todos los productos tienen conteo.'}</p>
           <label>Contado por<input name="por" placeholder="Nombre de quien contó" value="${esc(((current.tramos || []).slice(-1)[0] || {}).por || (me ? me.nombre : lastPerson()))}" ${me ? 'readonly' : ''}></label>
-          <p class="small muted">${isStaff() ? 'Al ver las diferencias el conteo queda cerrado.' : 'Al finalizar ya no podrás cambiar las cantidades. El QF revisará el conteo.'}</p>`,
+          <p class="small muted">${isStaff() ? 'Al ver las diferencias el conteo queda cerrado.' : 'Al finalizar ya no podrás cambiar las cantidades. La QF revisará el conteo.'}</p>`,
         buttons: [{ label: 'Seguir contando', value: '' }, { label: isStaff() ? 'Sí, ver diferencias' : 'Sí, finalizar', value: 'ok', cls: 'primary' }] });
       if (r.value !== 'ok') return;
       const ahora = Date.now();
@@ -1718,7 +1785,7 @@
       // El auxiliar solo recibe la confirmación; las desviaciones las ve el QF.
       const n = current.items.filter((i) => qty(i) > 0).length + current.extras.length;
       await ask({ title: 'Conteo finalizado', html: `<div class="done-ok">${ic('check')}</div>
-        <p class="center">Quedó registrado tu conteo de <b>${n.toLocaleString('es')}</b> productos.<br>El QF revisará las desviaciones.</p>`,
+        <p class="center">Quedó registrado tu conteo de <b>${n.toLocaleString('es')}</b> productos.<br>La QF revisará las desviaciones.</p>`,
         buttons: [{ label: 'Volver al inicio', value: 'ok', cls: 'primary' }] });
       return renderHome();
     }
@@ -1728,7 +1795,7 @@
   function lastPerson() {
     try { return localStorage.getItem('revision-responsable') || ''; } catch (e) { return ''; }
   }
-  const fmtDur = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? 'menos de 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+  const fmtDur = (ms) => { const m = Math.round(ms / 60000); return ms <= 0 ? '0 min' : m < 1 ? 'menos de 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 
   // Costo unitario: el del pedido o, si no tiene, el del maestro / lista de precios.
   function priceFor(sku, ean) {
@@ -1778,20 +1845,27 @@
 
   // Clasificación ABC de las desviaciones del conteo: A = 80 % del valor, B = siguiente 15 %, C = resto.
   // Sin costos, se ordena por unidades de diferencia.
+  // Clase ABC: por valor si hay costos; sin costos, por unidades.
+  // Caso mixto: una desviación sin costo no se puede valorizar, así que no se la deja al final (sería C por
+  // tener $0): se marca "sin costo", va primero y cuenta como A para que la QF la mire antes.
   function classifyABC(rows) {
     const diffs = rows.filter((r) => r.difAux !== 0);
     const byValue = diffs.some((r) => r.precio > 0);
     const key = (r) => (byValue ? Math.abs(r.valorAux) : Math.abs(r.difAux));
-    diffs.sort((a, b) => key(b) - key(a));
-    const total = diffs.reduce((s, r) => s + key(r), 0) || 1;
+    const sinCosto = byValue ? diffs.filter((r) => !(r.precio > 0)) : [];
+    const conCosto = byValue ? diffs.filter((r) => r.precio > 0) : diffs;
+    sinCosto.sort((a, b) => Math.abs(b.difAux) - Math.abs(a.difAux));
+    conCosto.sort((a, b) => key(b) - key(a));
+    const total = conCosto.reduce((s, r) => s + key(r), 0) || 1;
     let acc = 0;
-    for (const r of diffs) {
+    for (const r of conCosto) {
       const before = acc / total;
       r.abc = before < 0.8 ? 'A' : before < 0.95 ? 'B' : 'C';
       acc += key(r);
     }
+    sinCosto.forEach((r) => { r.abc = 'A'; r.sinCosto = true; });
     rows.forEach((r) => { if (r.difAux === 0) r.abc = ''; });
-    return { byValue, order: diffs, key };
+    return { byValue, order: [...sinCosto, ...conCosto], key, sinCosto: sinCosto.length };
   }
 
   function renderResults() {
@@ -1812,7 +1886,7 @@
 
   function renderSummary() {
     const rows = computeResults(current);
-    const { byValue, order } = classifyABC(rows);
+    const { byValue, order, sinCosto } = classifyABC(rows);
     const t = T(current);
     const falt = rows.filter((r) => r.dif < 0), sobr = rows.filter((r) => r.dif > 0);
     const uFalt = -falt.reduce((s, r) => s + r.dif, 0), uSobr = sobr.reduce((s, r) => s + r.dif, 0);
@@ -1825,24 +1899,25 @@
     const doneA = nA.filter((r) => r.review).length;
     const samp = rows.filter((r) => r.muestra);
     const vPct = req.length ? (done === req.length ? 100 : Math.min(99, Math.round((done / req.length) * 100))) : 100;
-    const dur = current.startedAt && current.finishedAt ? fmtDur(current.finishedAt - current.startedAt) : '—';
-    const money = (v) => (Math.abs(v) >= 1e6 ? '$ ' + (v / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' M' : '$ ' + Math.round(v).toLocaleString('es-CL'));
+    const tcK = tiempoConteo(current);
+    const dur = tcK ? fmtDur(tcK.total) : current.startedAt && current.finishedAt ? fmtDur(current.finishedAt - current.startedAt) : '';
+    const money = (v) => (Math.abs(v) >= 1e6 ? (v < 0 ? '-$ ' : '$ ') + (Math.abs(v) / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' M' : clp(v));
     const prod = (n) => `${n.toLocaleString('es-CL')} ${n === 1 ? 'producto' : 'productos'}`;
     $('#summary').innerHTML = `
       ${current.finishedAt ? '' : `<div class="banner-avance">${ic('alert')}<span><b>Avance del conteo, todavía abierto.</b> Las cantidades pueden cambiar. Para revisar y aprobar, el conteo debe estar cerrado.</span></div>`}
       <div class="page-head">
         <div>
-          <span class="kicker">${t.Doc} · ${esc(current.sucursal || 'Sucursal')}${current.fechaSistema ? ' · reporte al ' + esc(current.fechaSistema) : ''} · finalizado ${current.finishedAt ? fmtDate(current.finishedAt) : ''}${current.contadoPor ? ' · contó ' + esc(current.contadoPor) : ''} · ${dur}${current.reopened ? ` · reabierto ${current.reopened}×` : ''}</span>
-          <h2 class="page-title">Reporte de desviaciones</h2>
+          <span class="kicker">${[t.Doc, esc(current.sucursal || 'Sucursal'), current.fechaSistema && 'reporte al ' + esc(current.fechaSistema), current.finishedAt ? 'finalizado ' + fmtDate(current.finishedAt) : 'conteo abierto', current.contadoPor && 'contó ' + esc(current.contadoPor), dur, current.reopened && `reabierto ${current.reopened}×`].filter(Boolean).join(' · ')}</span>
+          <h2 class="page-title">${current.tipo === 'inventario' ? 'Reporte de desviaciones' : 'Diferencias del pedido'}</h2>
         </div>
         ${current.verifiedAt ? `<span class="pill ok big-pill">${ic('check')} Aprobado por ${esc(current.verifiedBy || 'QF')} · ${fmtDate(current.verifiedAt)}</span>` : ''}
       </div>
-      ${byValue || !order.length ? '' : `<div class="load-status warn" style="margin-bottom:14px">${ic('alert')}<span>Sin costos cargados: el orden ABC se calcula por <b>unidades</b> de diferencia. Para ordenarlo por valor, carga los costos en Menú → Maestro de productos.</span></div>`}
+      ${byValue || !order.length ? '' : `<div class="load-status warn" style="margin-bottom:14px">${ic('alert')}<span>Sin costos cargados: el orden ABC se calcula por <b>unidades</b> de diferencia. Para ordenarlo por valor, ${isAdmin() ? 'carga los costos en Menú → Maestro de productos' : 'pídele al administrador que cargue los costos'}.</span></div>`}
       <div class="kpis five">
         <div class="kpi ${order.length ? '' : 'ok'}"><div class="l">Exactitud del conteo</div><div class="v">${pct}%</div><div class="s">${ok.toLocaleString('es-CL')} de ${rows.length.toLocaleString('es-CL')} líneas sin desviación</div><div class="meter"><span style="width:${pct}%"></span></div></div>
         <div class="kpi ${uFalt ? 'bad' : ''}"><div class="l">Faltan</div><div class="v">${byValue ? money(vFalt) : uFalt.toLocaleString('es-CL')}</div><div class="s">${uFalt.toLocaleString('es-CL')} unid. · ${prod(falt.length)}</div></div>
         <div class="kpi ${uSobr ? 'warn' : ''}"><div class="l">Sobran</div><div class="v">${byValue ? money(vSobr) : uSobr.toLocaleString('es-CL')}</div><div class="s">${uSobr.toLocaleString('es-CL')} unid. · ${prod(sobr.length)}</div></div>
-        <div class="kpi"><div class="l">Desviaciones ABC</div><div class="v abc-v"><span class="abc A">A ${nA.length}</span><span class="abc B">B ${nB.length}</span><span class="abc C">C ${nC.length}</span></div><div class="s">${byValue ? 'por valor' : 'por unidades'} · A = 80 % del total</div></div>
+        <div class="kpi"><div class="l">Desviaciones ABC</div><div class="v abc-v"><span class="abc A">A ${nA.length}</span><span class="abc B">B ${nB.length}</span><span class="abc C">C ${nC.length}</span></div><div class="s">${byValue ? 'por valor' : 'por unidades'} · A = 80 % del total${sinCosto ? ` · <b class="warn-t">${sinCosto} sin costo (van en A)</b>` : ''}</div></div>
         <div class="kpi ${vPct === 100 ? 'ok' : ''}"><div class="l">Revisión QF</div><div class="v">${done.toLocaleString('es-CL')} / ${req.length.toLocaleString('es-CL')}</div><div class="s">Clase A: ${doneA} de ${nA.length}${samp.length ? ` · aleatorias: ${samp.filter((r) => r.review).length} de ${samp.length}` : ''}</div><div class="meter"><span style="width:${vPct}%"></span></div></div>
       </div>
       ${procesoHtml(current)}
@@ -1874,7 +1949,7 @@
       }
       const d = x.fin - x.ini;
       seg.push(`<span class="tl-seg" style="flex-grow:${Math.max(pct(d), 1.2)}" title="Tramo ${i + 1}: ${fmtDur(d)}">${pct(d) >= 5 ? fmtDur(d) : ''}</span>`);
-      filas.push(`<li class="tl-row"><i></i><b>Tramo ${i + 1}</b><span>${hhmm(x.ini)}–${hhmm(x.fin)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">${(x.n || 0).toLocaleString('es-CL')} registros${x.por ? ' · ' + esc(x.por) : ''}</span></li>`);
+      filas.push(`<li class="tl-row"><i></i><b>Tramo ${i + 1}</b><span>${hhmm(x.ini)}–${hhmm(x.fin)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">${(x.n || 0).toLocaleString('es-CL')} ${(x.n || 0) === 1 ? 'registro' : 'registros'}${x.por ? ' · ' + esc(x.por) : ''}</span></li>`);
     });
     if (tc.cola) {
       const ult = tc.tramos[tc.tramos.length - 1].fin;
@@ -1918,12 +1993,12 @@
     const dia = (ts) => new Intl.DateTimeFormat('es-CL', { timeZone: 'America/Santiago', day: '2-digit', month: '2-digit' }).format(ts).replace('/', '-');
     const hora = (ts) => ts ? (dia(ts) === dia(p.h.cargado) ? hhmm(ts) : `${dia(ts)} ${hhmm(ts)}`) : '';
     const hitos = [[o.tipo === 'inventario' ? 'PDF cargado' : 'Pedido cargado', p.h.cargado], ['Inicio del conteo', p.h.inicio], ['Fin del conteo', p.h.fin], ['Inicio revisión QF', p.h.revision], ['Aprobado', p.h.aprobado]];
-    const tramos = [['Espera antes de contar', p.espera], ['Conteo', p.conteo], ['Espera de revisión', p.esperaRev], ['Revisión del QF', p.revision]];
+    const tramos = [['Espera antes de contar', p.espera], ['Conteo', p.conteo], ['Espera de revisión', p.esperaRev], ['Revisión de la QF', p.revision]];
     const vivo = (i) => hitos[i][1] && !hitos[i + 1][1];
     const total = p.total !== null ? fmtDur(p.total) : `${fmtDur(Date.now() - p.h.cargado)} hasta ahora`;
     const cierre = `<div class="cierre">
         <div><span>Inicio del ${esc(T(o).doc)}</span><b>${p.h.inicio ? fmtDate(p.h.inicio) : 'Aún no se empieza a contar'}</b></div>
-        <div><span>Término</span><b>${p.h.aprobado ? fmtDate(p.h.aprobado) : p.h.fin ? 'En revisión del QF' : 'En curso'}</b></div>
+        <div><span>Término</span><b>${p.h.aprobado ? fmtDate(p.h.aprobado) : p.h.fin ? 'En revisión de la QF' : 'En curso'}</b></div>
         <div><span>Cerrado por</span><b>${o.verifiedBy ? esc(o.verifiedBy) : '—'}</b></div>
       </div>
       ${o.obsCierre ? `<div class="obs-cierre"><span>Observación general del cierre</span><p>${esc(o.obsCierre)}</p></div>` : ''}`;
@@ -1979,13 +2054,13 @@
         const rv = r.review;
         const revTxt = rv ? (rv.decision === 'corregida' ? `Corregida a ${rv.cantidad}` : 'Cantidad correcta') : '';
         return `<tr data-rid="${r.id}" class="${rv ? 'verified' : ''}">
-        <td data-label="Clase">${r.abc ? `<span class="abc ${r.abc}">${r.abc}</span>` : ''}</td>
+        <td data-label="Clase">${r.abc ? `<span class="abc ${r.abc}">${r.abc}</span>` : ''}${r.sinCosto ? '<span class="pill warn" title="Este producto no tiene costo: no se puede valorizar">sin costo</span>' : ''}</td>
         <td data-label="Producto" class="c-prod"><b>${esc(r.producto)}</b><div class="sub">${[r.sku && `<span class="mono">${esc(r.sku)}</span>`, r.codigo && `<span class="mono">${esc(r.codigo)}</span>`, r.lote && `Lote <span class="mono">${esc(r.lote)}</span>`, r.categoria && esc(r.categoria)].filter(Boolean).join(' · ')}</div>
           <div class="state-cell" style="margin-top:6px"><span class="pill ${r.dif === 0 ? 'ok' : r.dif < 0 ? 'bad' : 'warn'}">${esc(r.estado)}</span>${r.muestra ? '<span class="pill sample">Aleatoria</span>' : ''}${vencPill(r.id)}</div>${evHtml(r.id)}</td>
         <td data-label="${t.debia}" class="num">${r.esperado.toLocaleString('es-CL')}</td>
         <td data-label="Contado" class="num">${r.contadoAux.toLocaleString('es-CL')}${r.recuento !== null ? `<div class="sub">QF: ${r.recuento.toLocaleString('es-CL')}</div>` : ''}</td>
         <td data-label="Dif." class="num ${r.dif < 0 ? 'd-neg' : r.dif > 0 ? 'd-pos' : ''}">${r.dif > 0 ? '+' : ''}${r.dif.toLocaleString('es-CL')}</td>
-        <td data-label="Valor" class="num">${r.precio ? '$ ' + Math.round(r.valor).toLocaleString('es-CL') : '<span class="muted">—</span>'}</td>
+        <td data-label="Valor" class="num">${r.precio ? clp(r.valor) : '<span class="muted">—</span>'}</td>
         <td data-label="Revisión QF"><div class="rev-cell">
           ${rv ? `<span class="pill ok">${ic('check')} ${esc(revTxt)}</span><span class="sub">${esc(rv.por || '')}${rv.ts ? ' · ' + fmtDate(rv.ts) : ''}${rv.seg ? ' · ' + fmtSecs(rv.seg) : ''}</span>${rv.obs ? `<span class="obs">“${esc(rv.obs)}”</span>` : ''}`
             : mustReview(r) ? '<span class="pill warn">Pendiente</span>' : ''}
@@ -2017,7 +2092,7 @@
           <div><span>${t.debia}</span><b>${r.esperado.toLocaleString('es-CL')}</b></div>
           <div><span>Contó ${esc(current.contadoPor || 'auxiliar')}</span><b>${r.contadoAux.toLocaleString('es-CL')}</b></div>
           <div><span>Diferencia</span><b class="${r.difAux < 0 ? 'd-neg' : r.difAux > 0 ? 'd-pos' : ''}">${r.difAux > 0 ? '+' : ''}${r.difAux}</b></div>
-          <div><span>Valor</span><b>${r.precio ? '$ ' + Math.round(r.valorAux).toLocaleString('es-CL') : '—'}</b></div>
+          <div><span>Valor</span><b>${r.precio ? clp(r.valorAux) : '—'}</b></div>
         </div>
         ${ev ? `<p class="small"><b>Evidencia del conteo:</b> ${esc(ev.motivo || '')}${ev.motivo && ev.nota ? ' · ' : ''}${esc(ev.nota || '')}${ev.fotos.length ? ` · ${ev.fotos.length} foto(s)` : ''}</p>` : ''}
         <div class="choice-list">
@@ -2220,7 +2295,7 @@
         ['Observación general del cierre', safeCell(current.obsCierre || '')]])(tiemposProceso(current)),
       ...((pr) => [[current.tipo === 'inventario' ? 'PDF cargado' : 'Pedido cargado', pr.h.cargado ? fmtDate(pr.h.cargado) : ''], ['Espera antes de contar', pr.espera !== null ? fmtDur(pr.espera) : ''],
         ['Inicio revisión QF', pr.h.revision ? fmtDate(pr.h.revision) : ''], ['Espera de revisión', pr.esperaRev !== null ? fmtDur(pr.esperaRev) : ''],
-        ['Revisión del QF', pr.revision !== null ? fmtDur(pr.revision) : ''], ['Tiempo total del proceso', pr.total !== null ? fmtDur(pr.total) : '']])(tiemposProceso(current)),
+        ['Revisión de la QF', pr.revision !== null ? fmtDur(pr.revision) : ''], ['Tiempo total del proceso', pr.total !== null ? fmtDur(pr.total) : '']])(tiemposProceso(current)),
       ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.length + (tc.cola ? 1 : 0)], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0) + tc.cola)]] : [])(tiempoConteo(current)),
       ['Veces reabierto', current.reopened || 0], ['Aprobado por', current.verifiedBy || ''], ['Aprobado el', current.verifiedAt ? fmtDate(current.verifiedAt) : '']];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), 'Resumen');
@@ -2446,7 +2521,11 @@
       try { await loadServerData(); await restorePending(); flushAudit(); }
       catch (e) { if (e.status === 401) return; info('No se pudo cargar', esc(e.message)); }
     }
-    if (!checkHash()) renderHome();
+    if (checkHash()) return;
+    // Al recargar, se vuelve a la pantalla en que estaba.
+    let st = null;
+    try { st = restored ? JSON.parse(sessionStorage.getItem(VISTA_KEY)) : null; } catch (e) { /* nada */ }
+    if (st && st.view !== 'home') irA(st); else renderHome();
   }
 
   // ---------- Menú de usuario ----------
@@ -2531,7 +2610,7 @@
           <button class="btn sm ghost" data-uact="edit">${ic('edit')} Editar</button>
           <button class="btn sm ghost" data-uact="pass">${ic('lock')} Contraseña</button>
           <button class="btn sm ghost" data-uact="data">${ic('download')} Datos</button>
-          ${u.id !== me.id ? `<button class="btn sm ghost danger" data-uact="del">${ic('trash')}</button>` : ''}
+          ${u.id !== me.id ? `<button class="btn sm ghost danger" data-uact="del" title="Eliminar usuario" aria-label="Eliminar a ${esc(u.nombre)}">${ic('trash')}</button>` : '<span class="slot" aria-hidden="true"></span>'}
         </div></td></tr>`).join('')}</tbody></table></div>`;
   }
   $('#btnNewUser').onclick = () => editUser(null);
@@ -2589,7 +2668,7 @@
   }
   async function deleteUser(u) {
     if (u.rol === 'admin' && users.filter((x) => x.rol === 'admin').length < 2) return info('No se eliminó', 'Debe quedar al menos un administrador.');
-    const r = await ask({ title: `¿Eliminar a ${u.nombre}?`, html: '<p>Ya no podrá entrar en este equipo. Sus conteos se mantienen.</p>',
+    const r = await ask({ title: `¿Eliminar a ${esc(u.nombre)}?`, html: `<p><b>${esc(u.usuario)}</b> · ${rolName(u.rol)}${u.sucursal ? ' · ' + esc(u.sucursal) : ''}</p><p>Ya no podrá entrar ${SERVER ? 'en ningún equipo' : 'en este equipo'}. Sus conteos y su historial en la bitácora se mantienen.</p>`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Eliminar', value: 'del', cls: 'danger' }] });
     if (r.value !== 'del') return;
     if (SERVER) {
@@ -2789,12 +2868,13 @@
   // =========================================================
   let invDraft = null;
   $('#btnNewInventory').onclick = () => {
+    if (!me) return;
     if (!isStaff()) return;
     invDraft = null;
     show('inv', 'Nuevo inventario');
     $('#invStatus').hidden = true;
     $('#invPreview').innerHTML = (catalog.items || []).length ? ''
-      : `<div class="load-status warn">${ic('alert')}<span>Aún no cargas el <b>maestro de productos</b>. Sin él no se puede escanear por código de barras; solo buscar por nombre o código. ${isAdmin() ? 'Cárgalo desde el menú de usuario → Maestro de productos.' : 'Pídele al administrador que lo cargue.'}</span></div>`;
+      : `<div class="load-status warn">${ic('alert')}<span>Aún no está cargado el <b>maestro de productos</b>. Sin él no se puede escanear por código de barras; solo buscar por nombre o código. ${isAdmin() ? 'Cárgalo desde el menú de usuario → Maestro de productos.' : 'Pídele al administrador que lo cargue.'}</span></div>`;
     $('#invFoot').hidden = true;
   };
   const INV_RULES = [
@@ -2862,7 +2942,7 @@
         <h3 class="card-title">Datos del inventario</h3>
         <div class="grid2">
           <label class="field">Sucursal<input id="invSucursal" value="${esc(d.sucursal)}" placeholder="Ej: CL0099 CENTRO"></label>
-          <label class="field">Fecha del reporte<input id="invFecha" value="${esc(d.fecha)}" placeholder="dd/mm/aaaa"></label>
+          <label class="field">Fecha del reporte<input id="invFecha" value="${esc(d.fecha)}" placeholder="dd-mm-aaaa"></label>
         </div>
       </div>
       <div class="kpis">
@@ -2887,7 +2967,7 @@
       return info('Reporte de otra sucursal', `Este reporte es de <b>${esc(sucursal)}</b> y tú estás asignada a <b>${esc(me.sucursal)}</b>. Revisa que descargaste de SPOS el reporte de tu sucursal.`);
     const o = newOrder({
       tipo: 'inventario',
-      nombre: `Inventario ${sucursal || ''} ${fecha || new Date().toLocaleDateString('es')}`.replace(/\s+/g, ' ').trim(),
+      nombre: `Inventario ${sucursal || ''} ${fecha || hoy()}`.replace(/\s+/g, ' ').trim(),
       sucursal, fechaSistema: fecha,
       items: invDraft.items.map((i) => ({ id: uid(), sku: i.sku, codigo: i.ean || '', producto: i.producto, categoria: i.categoria, cantidad: i.cantidad, lote: '', precio: 0, vencimiento: '' })),
     });
@@ -3155,5 +3235,5 @@
   })();
 
   // Exponer funciones para pruebas
-  window.__app = { parseDelimited, rowsToItems, normCode, parseNum, computeResults, processCode: (c) => handleCode(c), parseCatalogRows };
+  window.__app = { parseDelimited, rowsToItems, normCode, parseNum, computeResults, classifyABC, clp, processCode: (c) => handleCode(c), parseCatalogRows };
 })();

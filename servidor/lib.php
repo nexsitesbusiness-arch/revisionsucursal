@@ -269,13 +269,19 @@ function doc_resumen(array $d): array {
         if ($c > 0) $contados++;
         $unid += $c;
         $dif = abs($c - (float) ($it['cantidad'] ?? 0)) > 1e-9; // misma regla que la app (sin truncar decimales)
-        if ($dif) $desv++;
+        // Desviación final: con la cantidad corregida por la QF si la hay (igual que el reporte de la app).
+        $rv = $rev[$id] ?? null;
+        $fin = is_array($rv) && ($rv['decision'] ?? '') === 'corregida' && is_numeric($rv['cantidad'] ?? null) ? (float) $rv['cantidad'] : $c;
+        if (abs($fin - (float) ($it['cantidad'] ?? 0)) > 1e-9) $desv++;
         if (($dif || isset($sample[$id])) && !isset($rev[$id]) && !isset($old[$id])) $pend++;
     }
     foreach ($d['extras'] ?? [] as $x) {
         $c = (float) ($x['cantidad'] ?? 0);
         $unid += $c;
-        if ($c != 0) { $desv++; if (!isset($rev[$x['id'] ?? '']) && !isset($old[$x['id'] ?? ''])) $pend++; }
+        $rv = $rev[$x['id'] ?? ''] ?? null;
+        $fin = is_array($rv) && ($rv['decision'] ?? '') === 'corregida' && is_numeric($rv['cantidad'] ?? null) ? (float) $rv['cantidad'] : $c;
+        if ($fin != 0) $desv++;
+        if ($c != 0) { if (!isset($rev[$x['id'] ?? '']) && !isset($old[$x['id'] ?? ''])) $pend++; }
     }
     return [
         'tipo' => $d['tipo'] ?? 'pedido', 'nombre' => $d['nombre'] ?? '', 'sucursal' => $d['sucursal'] ?? '', 'fechaSistema' => $d['fechaSistema'] ?? '',

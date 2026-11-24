@@ -311,7 +311,7 @@
       }
       if (!fecha) {
         const m = line.match(/\b(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4})\b/);
-        if (m) fecha = m[1];
+        if (m) fecha = m[1].replace(/[/.]/g, '-'); // dd-mm-aaaa, como en el resto de la app
       }
       if (/^c[oó]digo\b/i.test(texts[0]) || /productos fuera de cat/i.test(line) || /informaci[oó]n confidencial/i.test(line) ||
           /^reporte\b/i.test(line) || /^p[aá]gina\b/i.test(line) || /farmacias|s\.a\.$/i.test(line) && texts.length < 3) continue;

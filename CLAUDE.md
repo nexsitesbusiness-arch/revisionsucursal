@@ -35,7 +35,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (75 pruebas de la API), navegador_auditoria.js (Playwright), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js (Playwright), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -52,7 +52,7 @@ servidor/tests/   smoke_api.sh (75 pruebas de la API), navegador_auditoria.js (P
 0. **Quién carga qué:** el **inventario** lo carga la **QF** desde el reporte de inventario que descarga de **SPOS** (PDF, ver `Importar.parseExistencias`). Los **pedidos** y la configuración (usuarios, maestro, costos) son del **administrador**. La QF solo puede crear inventarios de su sucursal (`same_branch()` compara el código tipo CL0007) y eliminarlos mientras nadie haya contado.
 
 1. **El auxiliar cuenta a ciegas.** Nunca debe recibir `cantidad` ni `precio` del sistema: el servidor los quita en `doc_for_user()`. Al finalizar ve solo "Conteo finalizado", sin totales ni avisos de correcto o incorrecto (tampoco "lote distinto").
-2. **Clase ABC:** se ordenan las desviaciones por valor absoluto. A son las que suman el primer 80 % del valor, B el siguiente 15 % y C el resto. Sin costos, se calcula por unidades.
+2. **Clase ABC:** se ordenan las desviaciones por valor absoluto. A son las que suman el primer 80 % del valor, B el siguiente 15 % y C el resto. Sin costos, se calcula por unidades. Caso mixto: las desviaciones sin costo se marcan "sin costo", van primero y cuentan como A.
 3. **El QF debe revisar TODO** lo que tiene diferencia y lo que salió en la muestra aleatoria. Por cada uno marca "correcta" o "corregida" (con la cantidad real) y deja una observación (obligatoria). **Aprobar** se bloquea en la app y en el servidor (`pending_reviews` + `obsCierre`) mientras quede algo pendiente, para todos los roles. Solo se revisa y aprueba con el conteo **cerrado**: "Ver diferencias" sobre un conteo abierto muestra un avance sin cerrarlo.
 3a. **Reabrir** borra aprobación, `obsCierre`, `revisionIni` y revisiones (app y servidor). La QF reabre mientras no esté aprobado; el admin, siempre.
 3b. **Sucursal (con servidor):** QF y auxiliar deben tenerla; todo documento también. `same_branch()` devuelve falso si falta: sin sucursal no se ve nada (salvo el admin).
@@ -62,7 +62,8 @@ servidor/tests/   smoke_api.sh (75 pruebas de la API), navegador_auditoria.js (P
 5c. **Cierre:** al aprobar, la QF escribe una **observación general** obligatoria (`obsCierre`, máx. 1000 caracteres; el servidor la recorta y solo la acepta de QF/admin). El reporte muestra inicio del documento (inicio del conteo), término (aprobación), quién cerró y la observación; también va al Excel y a la bitácora.
 5b. **Tiempo por producto:** se mide cuánto tiempo estuvo abierta la revisión de cada producto (`seg`) y queda en la bitácora.
 6. **Vencimiento (lo audita la QF):** si el código trae vencimiento y faltan ≤ 90 días (`VENC_DIAS`), se guarda en `o.venc`. Al auxiliar no se le avisa ni se le muestran vencimientos (tampoco los recibe del servidor); la QF y el administrador los ven en el conteo, en el reporte y en el Excel.
-7. **Fechas:** dd-mm-aaaa, hora de `America/Santiago`. Montos en CLP sin decimales.
+7. **Fechas:** dd-mm-aaaa, hora de `America/Santiago` (`fmtDate`, `hoy()`). Montos en CLP sin decimales (`fmtMoney`, `clp()` con signo adelante: -$ 1.000).
+8. **Navegación:** `show()` guarda cada pantalla en el historial (`pushState`) y en `sessionStorage` (`revision-vista`); `irA()` la reabre con el botón atrás o al recargar, revisando permisos.
 
 ## Zonas peligrosas
 
@@ -77,7 +78,7 @@ servidor/tests/   smoke_api.sh (75 pruebas de la API), navegador_auditoria.js (P
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (75 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (76 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 python3 -m http.server 8765                           # modo sin servidor
 ```
