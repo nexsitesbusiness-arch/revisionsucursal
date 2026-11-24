@@ -12,6 +12,7 @@ function valid_user(array $in, array $roles): array {
     $sucursal = mb_substr(trim((string) ($in['sucursal'] ?? '')), 0, 120);
     if ($nombre === '' || !preg_match('/^[a-z0-9._\-@]{2,64}$/', $usuario)) fail('Completa el nombre y un usuario válido (letras sin tilde, números, punto, guion o @).');
     if (!in_array($rol, $roles, true)) fail('Rol no válido.');
+    if ($rol !== 'admin' && $sucursal === '') fail('La QF y el auxiliar deben tener sucursal: solo ven los documentos de su sucursal.');
     return [mb_substr($nombre, 0, 120), $usuario, $rol, $sucursal];
 }
 if ($m === 'GET') {

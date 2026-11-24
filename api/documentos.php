@@ -26,6 +26,29 @@ function save_doc(array $d, array $u, int $version): int {
     if ($st->rowCount() !== 1) return 0;
     return $version + 1;
 }
+// Un documento nuevo nace abierto y sin conteo, revisiones ni aprobación: solo se aceptan sus datos de carga.
+// Así nadie (ni siquiera con la API directa) puede crear un documento ya contado o aprobado.
+const ITEM_FIELDS = ['id', 'sku', 'codigo', 'producto', 'categoria', 'cantidad', 'lote', 'precio', 'vencimiento', 'unidad', 'fueraCatalogo'];
+function new_doc(array $d, array $u): array {
+    $items = [];
+    foreach (is_array($d['items'] ?? null) ? $d['items'] : [] as $it) {
+        if (!is_array($it)) continue;
+        $x = [];
+        foreach (ITEM_FIELDS as $k) if (array_key_exists($k, $it)) $x[$k] = $it[$k];
+        $x['id'] = preg_replace('/[^A-Za-z0-9_\-]/', '', (string) ($x['id'] ?? '')) ?: rand_id(6);
+        $x['cantidad'] = is_numeric($x['cantidad'] ?? null) ? 0 + $x['cantidad'] : 0;
+        $x['precio'] = is_numeric($x['precio'] ?? null) ? 0 + $x['precio'] : 0;
+        foreach (['sku', 'codigo', 'producto', 'categoria', 'lote', 'vencimiento', 'unidad'] as $k) if (isset($x[$k])) $x[$k] = mb_substr((string) $x[$k], 0, 255);
+        $items[] = $x;
+    }
+    return [
+        'id' => (string) ($d['id'] ?? ''), 'tipo' => (string) ($d['tipo'] ?? ''),
+        'nombre' => mb_substr(trim((string) ($d['nombre'] ?? '')), 0, 200), 'sucursal' => mb_substr(trim((string) ($d['sucursal'] ?? '')), 0, 120),
+        'fechaSistema' => mb_substr((string) ($d['fechaSistema'] ?? ''), 0, 40), 'origen' => mb_substr((string) ($d['origen'] ?? 'central'), 0, 20),
+        'creado' => now_ms(), 'creadoPor' => $u['nombre'], 'items' => $items,
+        'counts' => [], 'extras' => [], 'evid' => [], 'log' => [], 'finishedAt' => null, 'reopened' => 0,
+    ];
+}
 function clean_doc(array $d): array {
     // Quita datos auxiliares que la app calcula y no deben guardarse.
     foreach ($d['items'] ?? [] as $k => $it) unset($d['items'][$k]['_hay']);
@@ -57,7 +80,7 @@ $in = json_in();
 if ($m === 'POST') {
     // Pedidos: solo el administrador. Inventarios: también la QF (sube el reporte de existencias de SPOS).
     require_role(['admin', 'qf']);
-    $d = clean_doc($in['documento'] ?? []);
+    $d = new_doc(is_array($in['documento'] ?? null) ? $in['documento'] : [], $u);
     if ($u['rol'] === 'qf') {
         if (($d['tipo'] ?? '') !== 'inventario') { audit_server('Intento de crear pedido sin permiso', ['resultado' => 'denegado']); fail('Solo el administrador puede cargar pedidos.', 403); }
         if (($d['sucursal'] ?? '') === '') $d['sucursal'] = $u['sucursal'];
@@ -66,8 +89,8 @@ if ($m === 'POST') {
     if (empty($d['id']) || !preg_match('/^[A-Za-z0-9_\-]{6,40}$/', (string) $d['id'])) fail('Documento no válido.');
     if (!in_array($d['tipo'] ?? '', ['pedido', 'inventario'], true) || !is_array($d['items'] ?? null) || !$d['items']) fail('El documento no tiene productos.');
     if (count($d['items']) > 20000) fail('El documento tiene demasiados productos.');
+    if ($d['sucursal'] === '') fail('Indica la sucursal del documento: sin ella, nadie en la sucursal lo vería.');
     if (load_doc($d['id'])) fail('El documento ya existe.', 409);
-    $d['creadoPor'] = $u['nombre'];
     $res = doc_resumen($d);
     $d = doc_fix_maps($d);
     q('INSERT INTO documentos (id, tipo, nombre, sucursal, estado, datos, resumen, creado_por, actualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -99,37 +122,57 @@ if ($m === 'PUT') {
     $rol = $u['rol'];
     $abierto = empty($srv['finishedAt']);
     $aprobado = !empty($srv['verifiedAt']);
+    $staff = in_array($rol, ['admin', 'qf'], true);
+    // $new parte del documento del servidor: solo se copian los campos que cada rol puede cambiar.
+    // Fechas de fin y aprobación, quién contó/aprobó y la creación los decide el servidor.
 
     if ($rol === 'admin') {
-        // El administrador puede corregir todo menos el identificador.
-        $new = $cli;
-        $new['id'] = $id;
-        if (!empty($new['verifiedAt']) && empty($srv['verifiedAt'])) $new['verifiedBy'] = $u['nombre'];
-    } else {
-        // Conteo: solo mientras el documento está abierto.
-        if ($abierto) {
-            foreach (CAMPOS_CONTEO as $k) if (array_key_exists($k, $cli)) $new[$k] = $cli[$k];
-            if (!empty($cli['finishedAt'])) { $new['finishedAt'] = now_ms(); $new['contadoPor'] = $u['nombre']; }
-        } elseif (array_key_exists('counts', $cli) && $cli['counts'] != $srv['counts']) {
-            fail('El conteo ya fue finalizado y no se puede cambiar.', 403);
-        }
-        if ($rol === 'qf') {
-            // Las evidencias se pueden agregar también en la revisión.
-            if (!$abierto && array_key_exists('evid', $cli)) $new['evid'] = $cli['evid'];
-            if (!$aprobado) {
-                foreach (CAMPOS_QF as $k) if (array_key_exists($k, $cli)) $new[$k] = $cli[$k];
-                if (!empty($cli['verifiedAt']) && !$abierto) {
-                    // Aprobar exige que todo esté revisado: lo verifica el servidor.
-                    $pend = pending_reviews($new);
-                    if ($pend > 0) fail("Faltan $pend productos por revisar.", 409);
-                    $new['verifiedAt'] = now_ms();
-                    $new['verifiedBy'] = $u['nombre'];
-                }
-                if (array_key_exists('finishedAt', $cli) && $cli['finishedAt'] === null && !$abierto) {
-                    $new['finishedAt'] = null;
-                    $new['reopened'] = (int) ($srv['reopened'] ?? 0) + 1;
-                }
+        // El administrador puede corregir los datos del documento (nombre, sucursal, productos)…
+        foreach (['nombre', 'sucursal', 'fechaSistema', 'items'] as $k) if (array_key_exists($k, $cli)) $new[$k] = $cli[$k];
+        if (array_key_exists('sucursal', $cli) && trim((string) $cli['sucursal']) === '') fail('Indica la sucursal del documento.');
+    }
+    // Conteo: solo mientras el documento está abierto.
+    if ($abierto) {
+        foreach (CAMPOS_CONTEO as $k) if (array_key_exists($k, $cli)) $new[$k] = $cli[$k];
+        // El auxiliar no recibe los vencimientos ya leídos: se suman a los del servidor, no los reemplazan.
+        if ($rol === 'auxiliar' && array_key_exists('venc', $cli)) $new['venc'] = array_merge((array) ($srv['venc'] ?? []), (array) $cli['venc']);
+    } elseif (array_key_exists('counts', $cli) && $cli['counts'] != $srv['counts'] && $rol !== 'admin') {
+        fail('El conteo ya fue finalizado y no se puede cambiar.', 403);
+    }
+    // Fin del conteo: la hora la pone el servidor; "contó" es quien registró el conteo (último tramo), no quien lo cerró.
+    if ($abierto && !empty($cli['finishedAt'])) {
+        $new['finishedAt'] = now_ms();
+        $tr = is_array($new['tramos'] ?? null) ? $new['tramos'] : [];
+        $ult = $tr ? end($tr) : null;
+        $new['contadoPor'] = is_array($ult) && !empty($ult['por']) ? mb_substr((string) $ult['por'], 0, 120) : $u['nombre'];
+        $new['cerradoPor'] = $u['nombre'];
+    }
+    if ($staff) {
+        // Evidencias: también en la revisión, pero no después de aprobar.
+        if (!$abierto && !$aprobado && array_key_exists('evid', $cli)) $new['evid'] = $cli['evid'];
+        if (!$aprobado && !$abierto) {
+            foreach (CAMPOS_QF as $k) if (array_key_exists($k, $cli)) $new[$k] = $cli[$k];
+            // La hora de inicio de la revisión se guarda una sola vez.
+            if (!empty($srv['revisionIni'])) $new['revisionIni'] = $srv['revisionIni'];
+            elseif (!empty($new['revisionIni'])) $new['revisionIni'] = now_ms();
+            if (!empty($cli['verifiedAt'])) {
+                // Aprobar exige que todo esté revisado y una observación general: lo verifica el servidor, para todos los roles.
+                $pend = pending_reviews($new);
+                if ($pend > 0) fail("Faltan $pend productos por revisar.", 409);
+                $obs = trim((string) ($new['obsCierre'] ?? ''));
+                if ($obs === '') fail('Escribe la observación general del cierre para aprobar.');
+                $new['verifiedAt'] = now_ms();
+                $new['verifiedBy'] = $u['nombre'];
             }
+        }
+        // Reabrir: la QF mientras no esté aprobado; el administrador también después de aprobar.
+        $reabrir = array_key_exists('finishedAt', $cli) && $cli['finishedAt'] === null && !$abierto && (!$aprobado || $rol === 'admin');
+        if ($reabrir) {
+            // Lo revisado y aprobado ya no vale: el conteo puede cambiar y la QF debe revisarlo de nuevo.
+            $new['finishedAt'] = null;
+            $new['reopened'] = (int) ($srv['reopened'] ?? 0) + 1;
+            foreach (['verifiedAt', 'verifiedBy', 'obsCierre', 'revisionIni', 'cerradoPor'] as $k) unset($new[$k]);
+            $new['review'] = []; $new['recount'] = []; $new['recountBy'] = null;
         }
     }
     if (isset($new['obsCierre'])) $new['obsCierre'] = mb_substr(trim((string) $new['obsCierre']), 0, 1000);

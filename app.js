@@ -17,6 +17,7 @@
   // Fechas en hora de Santiago, formato dd-mm-aaaa HH:MM.
   const TZ = 'America/Santiago';
   function fmtDate(ts, withSec = false) {
+    if (!ts || !Number.isFinite(new Date(ts).getTime())) return '—';
     const p = {};
     new Intl.DateTimeFormat('es-CL', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: withSec ? '2-digit' : undefined, hour12: false })
       .formatToParts(new Date(ts)).forEach((x) => { p[x.type] = x.value; });
@@ -35,8 +36,13 @@
   const normLote = (l) => String(l ?? '').replace(/[\s\-_.]/g, '').toUpperCase();
 
   function parseNum(v) {
-    if (typeof v === 'number') return v;
-    let s = String(v ?? '').replace(/[^\d.,\-]/g, '');
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    const raw = String(v ?? '').trim();
+    // Notación científica (Excel muestra así los números largos): 7,8E+12 o 1.5e3.
+    if (/^-?\d+([.,]\d+)?e[+-]?\d+$/i.test(raw)) return Number(raw.replace(',', '.')) || 0;
+    // Negativo contable: (1.234) = -1234.
+    const neg = /^\(.*\)$/.test(raw) || /^-/.test(raw.replace(/^[^\d\-(]*/, ''));
+    let s = raw.replace(/[^\d.,]/g, '');
     if (!s) return 0;
     const lc = s.lastIndexOf(','), ld = s.lastIndexOf('.');
     if (lc > -1 && ld > -1) {
@@ -47,11 +53,13 @@
       const sep = lc > -1 ? ',' : ld > -1 ? '.' : '';
       if (sep) {
         const parts = s.split(sep);
-        s = parts.length > 2 || /^\d{3}$/.test(parts[1]) ? parts.join('') : parts.join('.');
+        // "0,125" o "0.250" son decimales (nadie escribe miles después de un cero).
+        const miles = parts.length > 2 || (/^\d{3}$/.test(parts[1]) && !/^0+$/.test(parts[0]));
+        s = miles ? parts.join('') : parts.join('.');
       }
     }
     const n = parseFloat(s);
-    return isNaN(n) ? 0 : n;
+    return isNaN(n) ? 0 : neg ? -n : n;
   }
 
   // Textos según el tipo de documento: pedido (recepción) o inventario (existencias).
@@ -95,60 +103,166 @@
       return d && d.modo === 'servidor' ? d : null;
     } catch (e) { return null; }
   }
-  async function api(path, { method = 'GET', body, raw } = {}) {
+  async function api(path, { method = 'GET', body, raw, _retry } = {}) {
     const opt = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
     if (method !== 'GET') opt.headers['X-CSRF-Token'] = csrf;
     if (raw) opt.body = raw;
-    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body, (k, v) => (k === '_hay' ? undefined : v)); }
+    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body, (k, v) => (k === '_hay' || k === '_base' || k === '_rev' ? undefined : v)); }
     let res;
     try { res = await fetch('api/' + path, opt); }
     catch (e) { throw Object.assign(new Error('No hay conexión con el servidor. Revisa la señal e intenta de nuevo.'), { offline: true }); }
     const isJson = (res.headers.get('content-type') || '').includes('json');
     const data = isJson ? await res.json() : await res.blob();
     if (isJson && data && data.csrf) csrf = data.csrf;
+    // Token CSRF vencido (por ejemplo, tras cerrar sesión): el servidor manda uno nuevo y se reintenta una vez.
+    if (res.status === 403 && isJson && data && data.csrf_invalido && !_retry) return api(path, { method, body, raw, _retry: true });
     if (res.status === 401 && me && !/login|setup/.test(path)) sessionExpired();
     if (!res.ok) throw Object.assign(new Error((isJson && data && data.error) || 'Error del servidor.'), { status: res.status, data });
     return data;
   }
   async function refreshCsrf() { const s = await api('sesion.php'); csrf = s.csrf || csrf; return s; }
   function sessionExpired() {
-    setSession(null);
+    keepPending(); // lo registrado y aún no guardado se conserva para cuando vuelva a entrar
     showLogin();
     loginError('Tu sesión terminó. Vuelve a entrar.');
   }
 
   // Sincronización de documentos con el servidor (guardado diferido y control de versión).
+  // Cada documento guarda una "base": lo último que el servidor confirmó. Si otra tablet guardó antes
+  // (choque de versión), se toma la versión del servidor y se le vuelven a aplicar los cambios propios
+  // (diferencias respecto de la base), así no se pierden registros de ninguna de las dos.
   const syncTimers = new Map();
   const pendingSync = new Set();
-  function scheduleSync(o, delay = 700) {
+  const PEND_KEY = 'revision-pendientes';
+  // Campos que decide el servidor: después de guardar se toman siempre de su respuesta.
+  const SRV_FIELDS = ['_version', 'finishedAt', 'contadoPor', 'cerradoPor', 'verifiedAt', 'verifiedBy', 'reopened', 'revisionIni', 'obsCierre', 'creado', 'creadoPor'];
+  const snapshot = (o) => JSON.parse(JSON.stringify({ counts: o.counts || {}, extras: o.extras || [] }));
+  function setBase(o) { o._base = snapshot(o); }
+  function scheduleSync(o, delay = 500) {
     pendingSync.add(o.id);
+    o._rev = (o._rev || 0) + 1;
+    keepPending();
     clearTimeout(syncTimers.get(o.id));
     syncTimers.set(o.id, setTimeout(() => syncDoc(o.id), delay));
   }
+  // Une los cambios propios (respecto de la base) con la versión más nueva del servidor.
+  function mergeLocal(srv, mine) {
+    const d = normDoc(JSON.parse(JSON.stringify(srv)));
+    const base = mine._base || { counts: {}, extras: [] };
+    const lc = mine.counts || {}, bc = base.counts || {};
+    for (const id of new Set([...Object.keys(lc), ...Object.keys(bc)])) {
+      const delta = (lc[id] || 0) - (bc[id] || 0);
+      if (delta) { const n = Math.max(0, (d.counts[id] || 0) + delta); if (n) d.counts[id] = n; else delete d.counts[id]; }
+    }
+    const bx = new Map((base.extras || []).map((x) => [x.id, x.cantidad || 0]));
+    d.extras = d.extras || [];
+    for (const x of mine.extras || []) {
+      const delta = (x.cantidad || 0) - (bx.get(x.id) || 0);
+      const sx = d.extras.find((y) => y.id === x.id);
+      if (sx) { if (delta) sx.cantidad = Math.max(0, (sx.cantidad || 0) + delta); }
+      else if (!bx.has(x.id)) d.extras.push(x);
+    }
+    d.evid = { ...(mine.evid || {}), ...(d.evid || {}) };
+    if (mine.venc) d.venc = { ...(d.venc || {}), ...mine.venc };
+    const tr = new Map([...(d.tramos || []), ...(mine.tramos || [])].map((t) => [t.ini + '|' + (t.por || ''), t]));
+    d.tramos = [...tr.values()].sort((a, b) => a.ini - b.ini);
+    if (!d.verifiedAt) for (const k of ['review', 'recount']) d[k] = { ...(d[k] || {}), ...(mine[k] || {}) };
+    if (!d.verifiedAt && mine.samples) { const ids = new Set((d.samples || []).map((x) => x.id)); d.samples = [...(d.samples || []), ...mine.samples.filter((x) => !ids.has(x.id))]; }
+    d.log = mine.log || [];
+    // Lo que esta tablet pidió y el servidor aún no tiene: finalizar, aprobar, reabrir o iniciar la revisión.
+    if (mine.finishedAt && !srv.finishedAt) { d.finishedAt = mine.finishedAt; if (mine.contadoPor) d.contadoPor = mine.contadoPor; }
+    if (!mine.finishedAt && srv.finishedAt && (mine.reopened || 0) > (srv.reopened || 0)) {
+      d.finishedAt = null; d.reopened = mine.reopened;
+      ['verifiedAt', 'verifiedBy', 'obsCierre', 'revisionIni'].forEach((k) => delete d[k]);
+      d.review = {}; d.recount = {};
+    }
+    if (mine.verifiedAt && !srv.verifiedAt) { d.verifiedAt = mine.verifiedAt; d.obsCierre = mine.obsCierre; }
+    if (mine.revisionIni && !srv.revisionIni) d.revisionIni = mine.revisionIni;
+    d._base = snapshot(srv);
+    return d;
+  }
+  const hayCambiosDeConteo = (o) => JSON.stringify(snapshot(o)) !== JSON.stringify(o._base || snapshot({}));
+  // Devuelve true si el servidor guardó el documento.
   async function syncDoc(id) {
     const o = getOrder(id);
-    if (!o || !SERVER || !me) return;
+    if (!o || !SERVER || !me) return false;
     clearTimeout(syncTimers.get(id));
+    const sentRev = o._rev || 0;
+    const sent = snapshot(o);
     try {
       const r = await api('documentos.php?id=' + encodeURIComponent(id), { method: 'PUT', body: { version: o._version, documento: o } });
-      pendingSync.delete(id);
-      // El servidor manda en estos campos (quién finalizó, aprobó, etc.).
-      ['_version', 'finishedAt', 'contadoPor', 'verifiedAt', 'verifiedBy', 'reopened'].forEach((k) => { if (k in r.documento) o[k] = r.documento[k]; });
-      setSyncState('');
+      const d = r.documento;
+      // El servidor manda en estos campos (quién finalizó, aprobó, cuándo, etc.).
+      SRV_FIELDS.forEach((k) => { if (k in d) o[k] = d[k]; else delete o[k]; });
+      // Al reabrir, el servidor borra las revisiones: la tablet las borra igual.
+      if (!d.review || !Object.keys(d.review).length) { if (o.review && Object.keys(o.review).length && !o.finishedAt) { o.review = {}; o.recount = {}; } }
+      o._base = sent;
+      if ((o._rev || 0) === sentRev) { pendingSync.delete(id); keepPending(); }
+      else scheduleSync(o, 300); // hubo cambios mientras se guardaba
+      return true;
     } catch (e) {
       if (e.status === 409 && e.data && e.data.documento) {
-        // Otro equipo cambió el documento: se carga la versión del servidor.
+        const srv = e.data.documento;
         pendingSync.delete(id);
-        replaceDoc(e.data.documento);
-        info('Documento actualizado', 'Otro equipo modificó este documento. Se cargó la versión más reciente; revisa y vuelve a registrar lo último si hace falta.');
+        if (srv.finishedAt && !o.finishedAt && hayCambiosDeConteo(o)) {
+          // El conteo se cerró en otro equipo: lo último registrado aquí ya no se puede guardar.
+          replaceDoc(srv);
+          keepPending();
+          if (!$('#view-count').hidden) { $('#view-count').hidden = true; openOrder(id); }
+          info('El conteo ya fue cerrado', 'Otro equipo finalizó este conteo. Lo último que registraste aquí no se pudo guardar; si faltaba algo, avísale al QF para que lo revise.');
+          return false;
+        }
+        // Otro equipo guardó antes: se une lo de ambos y se vuelve a guardar.
+        const merged = mergeLocal(srv, o);
+        replaceDoc(merged);
+        const n = getOrder(id);
+        if (n && (hayCambiosDeConteo(n) || !n.finishedAt !== !srv.finishedAt || !n.verifiedAt !== !srv.verifiedAt || n.revisionIni !== srv.revisionIni || JSON.stringify(n.review || {}) !== JSON.stringify(srv.review || {}))) return syncDoc(id);
+        keepPending();
+        return true;
       } else if (e.offline) {
-        setSyncState('Sin conexión: los cambios se guardarán al volver la señal.');
-        scheduleSync(o, 15000);
+        setSyncState('Sin conexión: los cambios quedan guardados en este equipo y se enviarán al volver la señal.');
+        syncTimers.set(id, setTimeout(() => syncDoc(id), 15000));
       } else if (e.status !== 401) {
         pendingSync.delete(id);
+        keepPending();
         info('No se guardó', esc(e.message));
       }
+      return false;
     }
+  }
+  // Guarda ya (sin esperar) y dice si el servidor lo aceptó. Sin servidor, guarda en el equipo.
+  async function commitNow() {
+    if (!SERVER) { save(); return true; }
+    pendingSync.add(current.id);
+    current._rev = (current._rev || 0) + 1;
+    return syncDoc(current.id);
+  }
+  // Lo pendiente de guardar se copia en el equipo: sobrevive a una recarga, a la sesión vencida o a la falta de señal.
+  function keepPending() {
+    if (!SERVER) return;
+    try {
+      const docs = [...pendingSync].map(getOrder).filter(Boolean);
+      if (docs.length && me) localStorage.setItem(PEND_KEY, JSON.stringify({ uid: me.id, docs }, (k, v) => (k === '_hay' ? undefined : v)));
+      else if (!docs.length) localStorage.removeItem(PEND_KEY);
+    } catch (e) { /* sin almacenamiento */ }
+  }
+  // Al volver a entrar (el mismo usuario), se recuperan y se guardan los cambios pendientes.
+  async function restorePending() {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem(PEND_KEY)); } catch (e) { /* nada */ }
+    if (!p || !Array.isArray(p.docs) || !p.docs.length) return;
+    if (!me || p.uid !== me.id) return; // son de otra persona: se esperan a que ella entre
+    for (const mine of p.docs) {
+      try {
+        const srv = (await api('documentos.php?id=' + encodeURIComponent(mine.id))).documento;
+        const i = db.orders.findIndex((x) => x.id === mine.id);
+        const merged = mergeLocal(srv, mine);
+        if (i >= 0) db.orders[i] = merged; else db.orders.unshift(merged);
+        pendingSync.add(merged.id);
+        await syncDoc(merged.id);
+      } catch (e) { /* se reintenta en la próxima entrada */ }
+    }
+    keepPending();
   }
   async function flushSyncs() { await Promise.all([...pendingSync].map((id) => syncDoc(id))); }
   function setSyncState(msg) {
@@ -156,6 +270,7 @@
   }
   function replaceDoc(d) {
     d = normDoc(d);
+    if (!d._base) setBase(d);
     const i = db.orders.findIndex((x) => x.id === d.id);
     if (i >= 0) db.orders[i] = d; else db.orders.unshift(d);
     if (current && current.id === d.id) {
@@ -170,6 +285,7 @@
     if (!SERVER) { db.orders.push(o); save(); return o; }
     const r = await api('documentos.php', { method: 'POST', body: { documento: o } });
     const d = normDoc(r.documento);
+    setBase(d);
     db.orders.unshift(d);
     return d;
   }
@@ -235,12 +351,16 @@
   async function flushAudit() {
     clearTimeout(flushTimer);
     if (!SERVER || !me || !auditQueue.length) return;
-    const batch = auditQueue.slice(0, 200);
+    // El servidor registra cada evento a nombre de quien tiene la sesión: por eso solo se envían
+    // los eventos propios. Los de otra persona esperan a que ella vuelva a entrar en este equipo.
+    const batch = auditQueue.filter((e) => e.usuarioId === me.id).slice(0, 200);
+    if (!batch.length) return;
     try {
       await api('bitacora.php', { method: 'POST', body: { eventos: batch } });
-      auditQueue.splice(0, batch.length);
+      const sent = new Set(batch);
+      auditQueue = auditQueue.filter((e) => !sent.has(e));
       try { localStorage.setItem(QUEUE_KEY, JSON.stringify(auditQueue)); } catch (x) { /* sin almacenamiento */ }
-      if (auditQueue.length) flushTimer = setTimeout(flushAudit, 300);
+      if (auditQueue.some((e) => e.usuarioId === me.id)) flushTimer = setTimeout(flushAudit, 300);
     } catch (err) { if (err.status !== 401) flushTimer = setTimeout(flushAudit, 20000); }
   }
   // Tiempo en pantallas de trabajo (conteo y reporte): se registra al salir.
@@ -254,7 +374,12 @@
   }
   window.addEventListener('pagehide', closeViewTimer);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { const v = viewTimer; closeViewTimer(); if (v) viewTimer = { ...v, t: Date.now(), paused: true }; }
+    if (document.visibilityState === 'hidden') {
+      const v = viewTimer; closeViewTimer(); if (v) viewTimer = { ...v, t: Date.now(), paused: true };
+      // Al minimizar o cerrar, se guarda lo pendiente de inmediato (y queda copia en el equipo).
+      if (SERVER && pendingSync.size) { keepPending(); flushSyncs(); }
+      if (SERVER) flushAudit();
+    }
     else if (viewTimer && viewTimer.paused) viewTimer = { ...viewTimer, t: Date.now(), paused: false };
   });
 
@@ -675,7 +800,9 @@
     renderPreview();
   });
 
+  let guardando = false; // evita crear dos documentos con un doble clic
   $('#btnSaveOrder').onclick = async () => {
+    if (guardando) return;
     if (!draft.length) return setLoadStatus('Agrega al menos un producto antes de guardar.', 'err');
     if (draft.some((i) => !i.producto || !(i.cantidad > 0))) return setLoadStatus('Hay productos sin nombre o sin cantidad. Corrígelos o quítalos antes de guardar.', 'err');
     const o = newOrder({
@@ -683,8 +810,11 @@
       sucursal: $('#orderBranch').value.trim(),
       items: draft.map(({ revisar, ...i }) => i),
     });
+    if (SERVER && !o.sucursal) { $('#orderBranch').focus(); return setLoadStatus('Escribe la sucursal de destino (por ejemplo CL0099 CENTRO): sin ella nadie en la sucursal verá el pedido.', 'err'); }
     let saved;
+    guardando = true; $('#btnSaveOrder').disabled = true;
     try { saved = await persistNewDoc(o); } catch (e) { return setLoadStatus(esc(e.message), 'err'); }
+    finally { guardando = false; $('#btnSaveOrder').disabled = false; }
     audit('Creó pedido', { docId: saved.id, doc: saved.nombre, sucursal: saved.sucursal || null, detalle: `${saved.items.length} productos` });
     openOrder(saved.id);
   };
@@ -730,7 +860,7 @@
   function sameBranch(a, b) {
     const n = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
     const code = (s) => (n(s).match(/\b[a-z]{2}\d{3,}\b/) || [])[0];
-    if (!n(a) || !n(b)) return true;
+    if (!n(a) || !n(b)) return false;
     return code(a) && code(b) ? code(a) === code(b) : n(a) === n(b);
   }
 
@@ -786,7 +916,20 @@
     renderHome();
   };
   $('#btnStartCount').onclick = () => startCount();
-  $('#btnShowResults').onclick = () => finishCount();
+  $('#btnShowResults').onclick = async () => {
+    // Un conteo abierto puede estar en manos del auxiliar: verlo no lo cierra.
+    if (!current.finishedAt && isStaff()) {
+      const x = orderStatus(current);
+      const r = await ask({ title: 'El conteo todavía está abierto',
+        html: `<p>Van <b>${x.counted}</b> de ${current.items.length} productos contados${(current.tramos || []).length ? `, el último registro fue a las ${hhmm(current.tramos[current.tramos.length - 1].fin)}` : ''}.</p>
+          <p><b>Ver avance</b> muestra las diferencias hasta ahora sin cerrar nada: el auxiliar puede seguir contando.</p>
+          <p><b>Cerrar el conteo</b> solo si ya se terminó de contar. Después nadie podrá cambiar las cantidades.</p>`,
+        buttons: [{ label: 'Cancelar', value: '' }, { label: 'Cerrar el conteo', value: 'cerrar' }, { label: 'Ver avance', value: 'avance', cls: 'primary' }] });
+      if (r.value === 'avance') { audit('Vio el avance de un conteo abierto'); return renderResults(); }
+      if (r.value !== 'cerrar') return;
+    }
+    finishCount();
+  };
 
   function checkHash() {
     const m = location.hash.match(/^#p=(.+)$/);
@@ -865,6 +1008,12 @@
   const MOTIVOS = ['Dañado', 'Vencido o por vencer', 'Lote distinto', 'No llegó', 'Llegó de más', 'Mal etiquetado', 'Otro'];
 
   async function openEvidence(id, titulo, onDone) {
+    // Un documento aprobado queda cerrado: sus evidencias solo se pueden mirar.
+    if (current.verifiedAt) {
+      const ev = (current.evid || {})[id];
+      if (ev && ev.fotos && ev.fotos.length) return viewPhoto(ev.fotos[0]);
+      return info('Documento aprobado', 'Ya no se pueden agregar ni cambiar fotos o notas. Para corregir algo, un administrador debe reabrirlo.');
+    }
     current.evid = current.evid || {};
     const ev = current.evid[id] || { motivo: '', nota: '', fotos: [] };
     let fotos = [...ev.fotos];
@@ -938,14 +1087,24 @@
         return;
       }
       if (current.verifiedAt && !isAdmin()) {
-        info('Inventario aprobado', `Fue aprobado por ${esc(current.verifiedBy || 'el QF')}. Solo un administrador puede reabrirlo.`).then(() => renderResults());
+        info(`${T(current).Doc} aprobado`, `Fue aprobado por ${esc(current.verifiedBy || 'el QF')}. Solo un administrador puede reabrirlo.`).then(() => renderResults());
         return;
       }
-      ask({ title: 'Este conteo ya fue terminado', html: '<p>¿Quieres reabrirlo para corregir? Quedará registrado que se reabrió.</p>',
-        buttons: [{ label: 'Ver diferencias', value: 'res' }, { label: 'Reabrir conteo', value: 'open', cls: 'primary' }] })
-        .then((r) => {
-          if (r.value === 'open') { audit('Reabrió conteo'); current.finishedAt = null; current.verifiedAt = null; current.reopened = (current.reopened || 0) + 1; save(); startCount(); }
-          else if (r.value === 'res') renderResults();
+      ask({ title: 'Este conteo ya fue terminado',
+        html: `<p>¿Quieres reabrirlo para corregir? Quedará registrado que se reabrió.</p>
+          <p><b>Al reabrir se borran ${current.verifiedAt ? 'la aprobación, la observación del cierre y ' : ''}las revisiones hechas</b>: cuando se vuelva a cerrar, la QF deberá revisar de nuevo las diferencias.</p>`,
+        buttons: [{ label: 'Ver diferencias', value: 'res' }, { label: current.verifiedAt ? 'Anular aprobación y reabrir' : 'Reabrir conteo', value: 'open', cls: current.verifiedAt ? 'danger' : 'primary' }] })
+        .then(async (r) => {
+          if (r.value === 'open') {
+            const antes = JSON.parse(JSON.stringify(current));
+            current.finishedAt = null;
+            current.reopened = (current.reopened || 0) + 1;
+            ['verifiedAt', 'verifiedBy', 'obsCierre', 'revisionIni', 'cerradoPor', 'recountBy'].forEach((k) => delete current[k]);
+            current.review = {}; current.recount = {};
+            if (!(await commitNow())) { Object.assign(current, antes); return; }
+            audit('Reabrió conteo', { detalle: antes.verifiedAt ? 'anuló la aprobación' : null });
+            startCount();
+          } else if (r.value === 'res') renderResults();
         });
       return;
     }
@@ -1068,7 +1227,9 @@
     const ini = t[0].ini, fin = Math.max(t[t.length - 1].fin, o.finishedAt || 0);
     const activo = t.reduce((s, x) => s + (x.fin - x.ini), 0);
     const pausas = t.slice(1).map((x, i) => x.ini - t[i].fin);
-    return { ini, fin, total: fin - ini, activo, pausas, tramos: t };
+    // Tiempo sin registrar entre el último registro y el cierre (si supera la pausa mínima).
+    const cola = fin - t[t.length - 1].fin > PAUSA_MIN * 60000 ? fin - t[t.length - 1].fin : 0;
+    return { ini, fin, total: fin - ini, activo, pausas, cola, tramos: t };
   }
 
   function setCount(item, n, { log = true } = {}) {
@@ -1262,7 +1423,8 @@
       if (!target) { const sinLote = matches.filter((i) => !i.lote); if (sinLote.length === 1) target = sinLote[0]; }
       if (!target) {
         const expected = matches.map((i) => i.lote || 'sin lote').join(', ');
-        addExtra({ codigo: matches[0].codigo, producto: matches[0].producto, lote: scannedLote, motivo: 'Lote distinto al enviado' }, amount);
+        const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: scannedLote, motivo: 'Lote distinto al enviado' }, amount);
+        if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento); // el vencimiento se audita igual
         // El auxiliar no recibe aviso de error: solo confirma lo registrado.
         if (!isStaff()) { beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(scannedLote)} — registrado</span>`, 'ok'); return; }
         beep(false);
@@ -1275,14 +1437,15 @@
       // Mismo producto con varios lotes: preguntamos cuál es.
       const r = await ask({ title: matches[0].producto,
         html: '<p>Este producto viene en varios lotes. ¿Cuál tienes en la mano?</p>' +
-          matches.map((i) => `<button class="btn block" value="${i.id}">Lote <b class="mono">${esc(i.lote || 'sin lote')}</b>${i.vencimiento ? ' · vence ' + esc(i.vencimiento) : ''}</button>`).join('') +
+          matches.map((i) => `<button class="btn block" value="${i.id}">Lote <b class="mono">${esc(i.lote || 'sin lote')}</b>${i.vencimiento && isStaff() ? ' · vence ' + esc(fmtDay(i.vencimiento)) : ''}</button>`).join('') +
           '<label>¿Otro lote? Escríbelo:<input name="otro"></label>',
         buttons: [{ label: 'Cancelar', value: '' }, { label: 'Usar lote escrito', value: 'otro' }] });
       if (r.value === 'otro' && r.fields.otro.trim()) {
         const t = matches.find((i) => normLote(i.lote) === normLote(r.fields.otro));
         if (t) target = t;
         else {
-          addExtra({ codigo: matches[0].codigo, producto: matches[0].producto, lote: r.fields.otro.trim(), motivo: 'Lote distinto al enviado' }, amount);
+          const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: r.fields.otro.trim(), motivo: 'Lote distinto al enviado' }, amount);
+          if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
           if (!isStaff()) { beep(true); flash(`${ic('check')}<span>Lote ${esc(r.fields.otro.trim())} — registrado</span>`, 'ok'); return; }
           beep(false);
           flash(`${ic('alert')}<span>El lote no corresponde al pedido. Quedó registrado como diferencia.</span>`, 'err');
@@ -1405,6 +1568,14 @@
     if (!same) handleCode(text);
   }
 
+  // Errores de la cámara en palabras simples (el navegador los entrega en inglés).
+  function camaraError(err) {
+    const n = (err && err.name) || '';
+    if (n === 'NotAllowedError' || n === 'SecurityError') return 'El navegador no tiene permiso para usar la cámara.';
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No se encontró una cámara en este equipo.';
+    if (n === 'NotReadableError' || n === 'AbortError') return 'La cámara está ocupada por otra aplicación. Ciérrala e intenta de nuevo.';
+    return /[áéíóúñ]|cámara|navegador/i.test((err && err.message) || '') ? err.message : 'No se pudo abrir la cámara.';
+  }
   async function startScanner() {
     $('#scanner').hidden = false;
     $('#btnScan').innerHTML = ic('x') + ' Cerrar';
@@ -1452,7 +1623,7 @@
     } catch (err) {
       await stopScanner();
       const r = await ask({ title: 'No se pudo abrir la cámara',
-        html: `<p>${esc(err.message || String(err))}</p><p class="small muted">Revisa que el navegador tenga permiso de cámara. Mientras tanto, puedes <b>leer el código desde una foto</b> o escribirlo en el buscador.</p>`,
+        html: `<p>${esc(camaraError(err))}</p><p class="small muted">Revisa que el navegador tenga permiso de cámara. Mientras tanto, puedes <b>leer el código desde una foto</b> o escribirlo en el buscador.</p>`,
         buttons: [{ label: 'Cerrar', value: '' }, { label: 'Leer desde foto', value: 'foto', cls: 'primary' }] });
       if (r.value === 'foto') $('#fileScanPhoto').click();
     }
@@ -1526,8 +1697,8 @@
     if (!current.finishedAt) {
       const pending = current.items.filter((i) => !qty(i)).length;
       const r = await ask({ title: '¿Terminaste de contar?',
-        html: `<p>${pending ? `Hay <b>${pending}</b> productos sin contar; se tomarán como <b>${T(current).cero}</b>.` : 'Todos los productos tienen conteo.'}</p>
-          <label>Contado por<input name="por" placeholder="Nombre de quien contó" value="${esc(me ? me.nombre : lastPerson())}" ${me ? 'readonly' : ''}></label>
+        html: `<p>${pending ? `Hay <b>${pending}</b> ${pending === 1 ? 'producto' : 'productos'} sin contar; se tomarán como <b>${T(current).cero}</b>.` : 'Todos los productos tienen conteo.'}</p>
+          <label>Contado por<input name="por" placeholder="Nombre de quien contó" value="${esc(((current.tramos || []).slice(-1)[0] || {}).por || (me ? me.nombre : lastPerson()))}" ${me ? 'readonly' : ''}></label>
           <p class="small muted">${isStaff() ? 'Al ver las diferencias el conteo queda cerrado.' : 'Al finalizar ya no podrás cambiar las cantidades. El QF revisará el conteo.'}</p>`,
         buttons: [{ label: 'Seguir contando', value: '' }, { label: isStaff() ? 'Sí, ver diferencias' : 'Sí, finalizar', value: 'ok', cls: 'primary' }] });
       if (r.value !== 'ok') return;
@@ -1535,11 +1706,13 @@
       const ult = (current.tramos || [])[(current.tramos || []).length - 1];
       if (ult && ahora - ult.fin <= PAUSA_MIN * 60000) ult.fin = ahora;
       current.finishedAt = ahora;
-      current.contadoPor = (r.fields.por || '').trim();
+      // "Contó" es quien registró el conteo (último tramo); si lo cierra la QF, queda aparte como quien cerró.
+      current.contadoPor = (ult && ult.por) || (r.fields.por || '').trim();
+      if (me && current.contadoPor !== me.nombre) current.cerradoPor = me.nombre;
       const tc = tiempoConteo(current);
       audit('Finalizó conteo', { detalle: `${current.items.filter((i) => qty(i) > 0).length} productos con cantidad · ${current.items.filter((i) => !qty(i)).length} sin contar · ${current.extras.length} agregados${tc ? ` · total ${fmtDur(tc.total)}, contando ${fmtDur(tc.activo)}, ${tc.pausas.length} pausa(s)` : ''}`, duracionSeg: tc ? Math.round(tc.total / 1000) : null });
       try { localStorage.setItem('revision-responsable', current.contadoPor); } catch (e) { /* sin almacenamiento */ }
-      save();
+      if (!(await commitNow())) { current.finishedAt = null; delete current.cerradoPor; return; }
     }
     if (!isStaff()) {
       // El auxiliar solo recibe la confirmación; las desviaciones las ve el QF.
@@ -1593,7 +1766,9 @@
     const rows = o.items.map((i) => mk({ id: i.id, codigo: i.codigo, sku: i.sku || '', categoria: i.categoria || '', producto: i.producto, lote: i.lote, precio: i.precio },
       o.counts[i.id] || 0, i.cantidad));
     for (const x of o.extras) {
-      rows.push(mk({ id: x.id, codigo: x.codigo, sku: x.sku || '', categoria: '', producto: x.producto, lote: x.lote, precio: 0 },
+      // Un producto que llegó con otro lote vale lo mismo que el del pedido (si no, el sobrante quedaría en $0).
+      const mismo = x.codigo ? o.items.find((i) => normCode(i.codigo) === normCode(x.codigo) && i.precio) : null;
+      rows.push(mk({ id: x.id, codigo: x.codigo, sku: x.sku || (mismo ? mismo.sku || '' : ''), categoria: mismo ? mismo.categoria || '' : '', producto: x.producto, lote: x.lote, precio: mismo ? mismo.precio : 0 },
         x.cantidad, 0, x.motivo === 'Lote distinto al enviado' ? 'Lote distinto' : t.extra));
     }
     return rows;
@@ -1643,17 +1818,18 @@
     const uFalt = -falt.reduce((s, r) => s + r.dif, 0), uSobr = sobr.reduce((s, r) => s + r.dif, 0);
     const vFalt = -falt.reduce((s, r) => s + r.valor, 0), vSobr = sobr.reduce((s, r) => s + r.valor, 0);
     const ok = rows.length - order.length;
-    const pct = rows.length ? Math.round((ok / rows.length) * 100) : 0;
+    const pct = rows.length ? (ok === rows.length ? 100 : Math.min(99, Math.round((ok / rows.length) * 100))) : 0;
     const nA = order.filter((r) => r.abc === 'A'), nB = order.filter((r) => r.abc === 'B'), nC = order.filter((r) => r.abc === 'C');
     const req = rows.filter(mustReview);
     const done = req.filter((r) => r.review).length;
     const doneA = nA.filter((r) => r.review).length;
     const samp = rows.filter((r) => r.muestra);
-    const vPct = req.length ? Math.round((done / req.length) * 100) : 100;
+    const vPct = req.length ? (done === req.length ? 100 : Math.min(99, Math.round((done / req.length) * 100))) : 100;
     const dur = current.startedAt && current.finishedAt ? fmtDur(current.finishedAt - current.startedAt) : '—';
     const money = (v) => (Math.abs(v) >= 1e6 ? '$ ' + (v / 1e6).toLocaleString('es-CL', { maximumFractionDigits: 1 }) + ' M' : '$ ' + Math.round(v).toLocaleString('es-CL'));
     const prod = (n) => `${n.toLocaleString('es-CL')} ${n === 1 ? 'producto' : 'productos'}`;
     $('#summary').innerHTML = `
+      ${current.finishedAt ? '' : `<div class="banner-avance">${ic('alert')}<span><b>Avance del conteo, todavía abierto.</b> Las cantidades pueden cambiar. Para revisar y aprobar, el conteo debe estar cerrado.</span></div>`}
       <div class="page-head">
         <div>
           <span class="kicker">${t.Doc} · ${esc(current.sucursal || 'Sucursal')}${current.fechaSistema ? ' · reporte al ' + esc(current.fechaSistema) : ''} · finalizado ${current.finishedAt ? fmtDate(current.finishedAt) : ''}${current.contadoPor ? ' · contó ' + esc(current.contadoPor) : ''} · ${dur}${current.reopened ? ` · reabierto ${current.reopened}×` : ''}</span>
@@ -1682,7 +1858,8 @@
     if (!tc) return '';
     const span = Math.max(tc.total, 1);
     const pct = (ms) => (ms / span) * 100;
-    const pausaTot = tc.pausas.reduce((s, x) => s + x, 0);
+    const pausaTot = tc.pausas.reduce((s, x) => s + x, 0) + tc.cola;
+    const nPausas = tc.pausas.length + (tc.cola ? 1 : 0);
     const regs = tc.tramos.reduce((s, x) => s + (x.n || 0), 0);
     const ritmo = tc.activo >= 60000 ? regs / (tc.activo / 60000) : null;
     const maxPausa = tc.pausas.length ? Math.max(...tc.pausas) : 0;
@@ -1699,6 +1876,11 @@
       seg.push(`<span class="tl-seg" style="flex-grow:${Math.max(pct(d), 1.2)}" title="Tramo ${i + 1}: ${fmtDur(d)}">${pct(d) >= 5 ? fmtDur(d) : ''}</span>`);
       filas.push(`<li class="tl-row"><i></i><b>Tramo ${i + 1}</b><span>${hhmm(x.ini)}–${hhmm(x.fin)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">${(x.n || 0).toLocaleString('es-CL')} registros${x.por ? ' · ' + esc(x.por) : ''}</span></li>`);
     });
+    if (tc.cola) {
+      const ult = tc.tramos[tc.tramos.length - 1].fin;
+      seg.push(`<span class="tl-seg pausa" style="flex-grow:${pct(tc.cola)}" title="Sin registros hasta el cierre: ${fmtDur(tc.cola)}">${pct(tc.cola) >= 9 ? `Pausa ${fmtDur(tc.cola)}` : ''}</span>`);
+      filas.push(`<li class="tl-row pausa"><i></i><b>Pausa</b><span>${hhmm(ult)}–${hhmm(tc.fin)}</span><span class="dur">${fmtDur(tc.cola)}</span><span class="muted">sin registros hasta que se cerró el conteo</span></li>`);
+    }
     const pctActivo = tc.total > 0 ? Math.round((tc.activo / tc.total) * 100) : 100;
     return `<div class="card pad tiempo">
       <div class="tiempo-head"><h3 class="card-title">${ic('clock')} Tiempo del conteo</h3>
@@ -1707,7 +1889,7 @@
         <div><span>Horario</span><b>${hhmm(tc.ini)}–${hhmm(tc.fin)}</b><small>${fmtDate(tc.ini).slice(0, 10)}</small></div>
         <div><span>Tiempo total</span><b>${fmtDur(tc.total)}</b><small>de principio a fin</small></div>
         <div class="ok"><span>Contando</span><b>${fmtDur(tc.activo)}</b><small>${pctActivo} % del tiempo total</small></div>
-        <div class="${tc.pausas.length ? 'warn' : ''}"><span>En pausa</span><b>${tc.pausas.length ? fmtDur(pausaTot) : '0 min'}</b><small>${tc.pausas.length ? `${tc.pausas.length} ${tc.pausas.length === 1 ? 'pausa' : 'pausas'}` : 'sin pausas'}</small></div>
+        <div class="${nPausas ? 'warn' : ''}"><span>En pausa</span><b>${nPausas ? fmtDur(pausaTot) : '0 min'}</b><small>${nPausas ? `${nPausas} ${nPausas === 1 ? 'pausa' : 'pausas'}` : 'sin pausas'}</small></div>
         <div><span>Ritmo</span><b>${ritmo === null ? '—' : ritmo.toLocaleString('es-CL', { maximumFractionDigits: ritmo < 10 ? 1 : 0 })}</b><small>registros por minuto contando</small></div>
       </div>
       <div class="tl-bar" aria-hidden="true">${seg.join('')}</div>
@@ -1821,6 +2003,7 @@
     classifyABC(rows);
     const r = rows.find((x) => x.id === id);
     if (!r || current.verifiedAt || !isStaff()) return;
+    if (!current.finishedAt) return info('El conteo sigue abierto', 'Las revisiones se hacen cuando el conteo está cerrado: así lo revisado no cambia después.');
     const origen = r.difAux !== 0 ? 'diferencia' : r.muestra ? 'aleatoria' : 'búsqueda';
     const t0 = startT || Date.now();
     const rv = r.review;
@@ -1854,9 +2037,13 @@
     const res = await p;
     clearInterval(tick);
     // Si falta algo, se avisa y se vuelve a abrir con lo ya escrito (el tiempo sigue corriendo).
-    if (res.value === 'ok' && (!res.fields.decision || (res.fields.decision === 'corregida' && String(res.fields.cantidad || '').trim() === ''))) {
+    const sinObs = String(res.fields.obs || '').trim().length < 2;
+    if (res.value === 'ok' && (!res.fields.decision || (res.fields.decision === 'corregida' && String(res.fields.cantidad || '').trim() === '') || sinObs)) {
       const keep = res.fields;
-      const back = await ask({ title: 'Falta completar', html: `<p>${!keep.decision ? 'Elige si la cantidad es correcta o si hay que corregirla.' : 'Escribe la cantidad real que encontraste al recontar.'}</p>`,
+      const falta = !keep.decision ? 'Elige si la cantidad es correcta o si hay que corregirla.'
+        : keep.decision === 'corregida' && String(keep.cantidad || '').trim() === '' ? 'Escribe la cantidad real que encontraste al recontar.'
+          : 'Escribe una observación: qué revisaste o por qué la cantidad es esa (por ejemplo, "Recontado en góndola y bodega").';
+      const back = await ask({ title: 'Falta completar', html: `<p>${falta}</p>`,
         buttons: [{ label: 'Descartar', value: '' }, { label: 'Volver a la revisión', value: 'back', cls: 'primary' }] });
       if (back.value === 'back') return openReview(id, keep, t0);
       res.value = '';
@@ -1896,6 +2083,7 @@
 
   // ---------- Revisión aleatoria ----------
   $('#btnRandom').onclick = async () => {
+    if (!current.finishedAt) return info('El conteo sigue abierto', 'La revisión aleatoria se hace cuando el conteo está cerrado.');
     const rows = computeResults(current).filter((r) => !r.review && !r.muestra && current.items.some((i) => i.id === r.id));
     const withPrice = rows.some((r) => r.precio > 0);
     const keyOf = (r) => (withPrice ? r.precio : r.esperado);
@@ -1906,7 +2094,7 @@
     const r = await ask({ title: 'Revisión aleatoria',
       html: `<p class="small muted">La app elige productos al azar para recontar, incluidos los que no tuvieron diferencia. ${withPrice ? 'Los grupos se arman por costo unitario.' : 'Sin costos cargados, los grupos se arman por cantidad en sistema.'}</p>
         <div class="choice-list">
-          ${['alto', 'medio', 'bajo', 'todos'].map((k, i) => `<label class="choice"><input type="radio" name="estrato" value="${k}" ${i === 0 ? 'checked' : ''}>
+          ${['alto', 'medio', 'bajo', 'todos'].map((k) => `<label class="choice${tiers[k].length ? '' : ' disabled'}"><input type="radio" name="estrato" value="${k}" ${tiers[k].length ? '' : 'disabled'} ${k === ['alto', 'medio', 'bajo', 'todos'].find((x) => tiers[x].length) ? 'checked' : ''}>
             <span><b>${k === 'todos' ? 'Cualquiera' : label[k]}</b><small>${k === 'alto' ? '20 % superior' : k === 'medio' ? '30 % siguiente' : k === 'bajo' ? '50 % restante' : 'todo el documento'} · ${tiers[k].length.toLocaleString('es-CL')} productos disponibles</small></span></label>`).join('')}
         </div>
         <label>¿Cuántos productos?<input name="cantidad" type="number" min="1" max="200" value="10"></label>`,
@@ -1933,6 +2121,7 @@
   };
 
   $('#btnApprove').onclick = async () => {
+    if (!current.finishedAt) return info('El conteo sigue abierto', 'Para aprobar, primero hay que cerrar el conteo.');
     const rows = computeResults(current);
     classifyABC(rows);
     const pend = rows.filter((r) => mustReview(r) && !r.review);
@@ -1960,7 +2149,12 @@
     current.verifiedAt = Date.now();
     current.verifiedBy = me.nombre;
     current.obsCierre = obs;
-    save();
+    if (!(await commitNow())) {
+      // El servidor no lo aceptó (por ejemplo, otra QF agregó algo por revisar): no queda aprobado.
+      delete current.verifiedAt; delete current.verifiedBy;
+      renderSummary(); renderResultsTable();
+      return;
+    }
     audit(`Aprobó ${T(current).doc}`, { detalle: `${rows.filter((x) => x.review).length} productos revisados · obs: ${obs.slice(0, 200)}` });
     renderSummary();
     renderResultsTable();
@@ -2027,7 +2221,7 @@
       ...((pr) => [[current.tipo === 'inventario' ? 'PDF cargado' : 'Pedido cargado', pr.h.cargado ? fmtDate(pr.h.cargado) : ''], ['Espera antes de contar', pr.espera !== null ? fmtDur(pr.espera) : ''],
         ['Inicio revisión QF', pr.h.revision ? fmtDate(pr.h.revision) : ''], ['Espera de revisión', pr.esperaRev !== null ? fmtDur(pr.esperaRev) : ''],
         ['Revisión del QF', pr.revision !== null ? fmtDur(pr.revision) : ''], ['Tiempo total del proceso', pr.total !== null ? fmtDur(pr.total) : '']])(tiemposProceso(current)),
-      ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.length], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0))]] : [])(tiempoConteo(current)),
+      ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.length + (tc.cola ? 1 : 0)], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0) + tc.cola)]] : [])(tiempoConteo(current)),
       ['Veces reabierto', current.reopened || 0], ['Aprobado por', current.verifiedBy || ''], ['Aprobado el', current.verifiedAt ? fmtDate(current.verifiedAt) : '']];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), 'Resumen');
     const tc = tiempoConteo(current);
@@ -2140,6 +2334,12 @@
   function showLogin() {
     setSession(null);
     current = null;
+    stopScanner();
+    // Lo que mostraba la sesión anterior no queda en la página (el siguiente puede ser un auxiliar).
+    ['#usersList', '#catalogStats', '#catalogList', '#invPreview', '#logStats', '#logList', '#orderList', '#loadPreview', '#countList', '#extrasBox', '#summary']
+      .forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
+    const tb = $('#resultsTable tbody'); if (tb) tb.innerHTML = '';
+    if (SERVER) db.orders = [];
     const setup = SERVER ? !(serverInfo && serverInfo.configurado) : !users.length;
     show('login');
     $('#loginTitle').textContent = setup ? 'Configurar la app' : 'Iniciar sesión';
@@ -2220,13 +2420,18 @@
   // Cierre de sesión por inactividad (30 min), útil en tablets compartidas.
   const IDLE_MS = 30 * 60000;
   let lastActivity = Date.now();
-  ['pointerdown', 'keydown', 'scroll'].forEach((ev) => document.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true, capture: true }));
+  const ACT_KEY = 'revision-ultima-actividad';
+  let actSaved = 0;
+  ['pointerdown', 'keydown', 'scroll'].forEach((ev) => document.addEventListener(ev, () => {
+    lastActivity = Date.now();
+    if (lastActivity - actSaved > 30000) { actSaved = lastActivity; try { localStorage.setItem(ACT_KEY, String(lastActivity)); } catch (e) { /* sin almacenamiento */ } }
+  }, { passive: true, capture: true }));
   setInterval(() => {
     if (me && Date.now() - lastActivity > IDLE_MS) {
       closeViewTimer();
       audit('Sesión cerrada por inactividad');
       if ($('#dlg').open) $('#dlg').close('');
-      if (SERVER) { flushSyncs().then(flushAudit).finally(() => api('logout.php', { method: 'POST' }).catch(() => {})); }
+      if (SERVER) { keepPending(); flushSyncs().then(flushAudit).finally(() => api('logout.php', { method: 'POST' }).then(refreshCsrf).catch(() => {})); }
       showLogin();
       loginError('Tu sesión se cerró por inactividad. Vuelve a entrar.');
     }
@@ -2234,10 +2439,11 @@
 
   async function afterLogin(u, restored = false) {
     lastActivity = Date.now();
+    try { localStorage.setItem(ACT_KEY, String(lastActivity)); } catch (e) { /* sin almacenamiento */ }
     setSession(u);
     audit(restored ? 'Retomó sesión abierta' : 'Inicio de sesión');
     if (SERVER) {
-      try { await loadServerData(); flushAudit(); }
+      try { await loadServerData(); await restorePending(); flushAudit(); }
       catch (e) { if (e.status === 401) return; info('No se pudo cargar', esc(e.message)); }
     }
     if (!checkHash()) renderHome();
@@ -2347,7 +2553,7 @@
           <option value="auxiliar" ${!u || u.rol === 'auxiliar' ? 'selected' : ''}>Auxiliar: solo digita cantidades</option>
           <option value="qf" ${u && u.rol === 'qf' ? 'selected' : ''}>QF: carga el inventario, revisa y aprueba</option>
           <option value="admin" ${u && u.rol === 'admin' ? 'selected' : ''}>Administrador: configura y carga pedidos</option></select></label>
-        <label>Sucursal (opcional)<input name="sucursal" value="${esc(u ? u.sucursal : '')}" placeholder="Ej: CL0099 CENTRO"></label>
+        <label>Sucursal${SERVER ? ' (obligatoria para QF y auxiliar)' : ' (opcional)'}<input name="sucursal" value="${esc(u ? u.sucursal : '')}" placeholder="Ej: CL0099 CENTRO"></label>
         ${u ? '' : '<label>Contraseña inicial<input name="pass" type="password" autocomplete="new-password"></label>'}`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
     if (r.value !== 'ok') return;
@@ -2356,6 +2562,7 @@
     if (!f.nombre.trim() || !usuario) return info('No se guardó', 'Completa el nombre y el usuario.');
     if (!/^[a-z0-9._\-@]+$/.test(usuario)) return info('No se guardó', 'El usuario solo puede tener letras sin tilde, números, punto, guion o @.');
     if (users.some((x) => x.usuario === usuario && x !== u)) return info('No se guardó', `Ya existe el usuario <b>${esc(usuario)}</b>.`);
+    if (SERVER && f.rol !== 'admin' && !f.sucursal.trim()) return info('No se guardó', 'La QF y el auxiliar deben tener sucursal (por ejemplo CL0099 CENTRO): solo ven los documentos de su sucursal.');
     if (SERVER) {
       const body = { nombre: f.nombre.trim(), usuario, rol: f.rol, sucursal: f.sucursal.trim() };
       try {
@@ -2571,7 +2778,10 @@
     if (tooBig(f)) throw new Error(`El archivo pesa más de ${MAX_MB} MB. Revisa que sea el correcto.`);
     if (/\.(csv|txt)$/i.test(f.name)) return parseDelimited(await f.text());
     const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true });
-    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+    // Los números se leen como números (no como el texto con formato de la celda): así "$ 2,499" con
+    // 3 decimales no se confunde con 2.499 pesos. Las fechas se pasan a texto aaaa-mm-dd.
+    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' })
+      .map((row) => row.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : c)));
   }
 
   // =========================================================
@@ -2669,9 +2879,10 @@
     $('#invFoot').hidden = false;
   }
   $('#btnSaveInventory').onclick = async () => {
-    if (!invDraft) return;
+    if (!invDraft || guardando) return;
     const sucursal = $('#invSucursal').value.trim() || (me && me.sucursal) || '';
     const fecha = $('#invFecha').value.trim();
+    if (SERVER && !isAdmin() && !me.sucursal) return info('Falta tu sucursal', 'Tu usuario no tiene sucursal asignada. Pídele al administrador que la agregue.');
     if (!isAdmin() && me.sucursal && !sameBranch(sucursal, me.sucursal))
       return info('Reporte de otra sucursal', `Este reporte es de <b>${esc(sucursal)}</b> y tú estás asignada a <b>${esc(me.sucursal)}</b>. Revisa que descargaste de SPOS el reporte de tu sucursal.`);
     const o = newOrder({
@@ -2680,8 +2891,11 @@
       sucursal, fechaSistema: fecha,
       items: invDraft.items.map((i) => ({ id: uid(), sku: i.sku, codigo: i.ean || '', producto: i.producto, categoria: i.categoria, cantidad: i.cantidad, lote: '', precio: 0, vencimiento: '' })),
     });
+    if (SERVER && !o.sucursal) return info('Falta la sucursal', 'Escribe la sucursal del inventario (por ejemplo CL0099 CENTRO).');
     let saved;
+    guardando = true; $('#btnSaveInventory').disabled = true;
     try { saved = await persistNewDoc(o); } catch (e) { return info('No se pudo crear', esc(e.message)); }
+    finally { guardando = false; $('#btnSaveInventory').disabled = false; }
     audit('Creó inventario', { docId: saved.id, doc: saved.nombre, sucursal: saved.sucursal || null, detalle: `${saved.items.length} productos · ${invDraft.archivo || ''}` });
     invDraft = null;
     openOrder(saved.id);
@@ -2901,7 +3115,19 @@
   (async () => {
     // ¿Hay servidor? Entonces usuarios, documentos y bitácora viven allá.
     serverInfo = await detectServer();
+    const MODO_KEY = 'revision-modo';
+    const eraServidor = (() => { try { return localStorage.getItem(MODO_KEY) === 'servidor'; } catch (e) { return false; } })();
+    if (!serverInfo && eraServidor && !window.REVISION_DEMO) {
+      // Esta tablet trabaja con servidor: sin señal no se pasa al modo local (pediría crear otro administrador).
+      for (;;) {
+        await ask({ title: 'Sin conexión con el servidor', html: '<p>No se pudo conectar con el servidor. Revisa la señal (wifi o datos) y vuelve a intentar.</p><p class="small muted">Lo que alcanzaste a registrar quedó guardado en este equipo y se enviará al volver a entrar.</p>',
+          buttons: [{ label: 'Reintentar', value: 'ok', cls: 'primary' }] });
+        serverInfo = await detectServer();
+        if (serverInfo) break;
+      }
+    }
     if (serverInfo) {
+      try { localStorage.setItem(MODO_KEY, 'servidor'); } catch (e) { /* sin almacenamiento */ }
       SERVER = true;
       document.body.classList.add('mode-server');
       try {
@@ -2922,7 +3148,10 @@
     if (window.REVISION_DEMO && !db.orders.some((o) => / \(ejemplo\)$/.test(o.nombre || ''))) createDemo();
     const sid = loadJSON(SESSION_KEY, null) || (() => { try { return localStorage.getItem(SESSION_KEY); } catch (e) { return null; } })();
     const u = users.find((x) => x.id === sid);
-    if (u) afterLogin(u, true); else showLogin();
+    // La sesión guardada solo se retoma si no pasó el tiempo de inactividad (igual que con servidor).
+    const ult = Number((() => { try { return localStorage.getItem(ACT_KEY); } catch (e) { return 0; } })()) || 0;
+    if (u && Date.now() - ult <= IDLE_MS) afterLogin(u, true);
+    else { if (u) setSession(null); showLogin(); if (u) loginError('Tu sesión se cerró por inactividad. Vuelve a entrar.'); }
   })();
 
   // Exponer funciones para pruebas

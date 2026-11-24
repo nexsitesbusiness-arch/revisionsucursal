@@ -50,7 +50,17 @@ if ($m === 'GET') {
     // Filtros (todos en el servidor, con índices) y paginación por número de registro.
     $where = [];
     $p = [];
-    if ($u['rol'] === 'qf' && $u['sucursal'] !== '') { $where[] = '(sucursal = ? OR usuario_id = ? OR sucursal IS NULL)'; $p[] = $u['sucursal']; $p[] = $u['id']; }
+    if ($u['rol'] === 'qf') {
+        // La QF ve solo lo de su sucursal: sus documentos, las personas de su sucursal y lo propio.
+        $ids = [$u['id']];
+        foreach (q('SELECT id, sucursal FROM usuarios')->fetchAll() as $x) if (same_branch($u['sucursal'], (string) $x['sucursal'])) $ids[] = $x['id'];
+        $docs = [];
+        foreach (q('SELECT id, sucursal FROM documentos')->fetchAll() as $x) if (same_branch($u['sucursal'], (string) $x['sucursal'])) $docs[] = $x['id'];
+        $c = ['usuario_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'];
+        array_push($p, ...$ids);
+        if ($docs) { $c[] = 'doc_id IN (' . implode(',', array_fill(0, count($docs), '?')) . ')'; array_push($p, ...$docs); }
+        $where[] = '(' . implode(' OR ', $c) . ')';
+    }
     if (!empty($_GET['doc'])) { $where[] = 'doc_id = ?'; $p[] = (string) $_GET['doc']; }
     if (!empty($_GET['usuario_id'])) { $where[] = 'usuario_id = ?'; $p[] = (string) $_GET['usuario_id']; }
     if (!empty($_GET['usuario'])) { $where[] = 'usuario = ?'; $p[] = (string) $_GET['usuario']; }
@@ -70,9 +80,13 @@ if ($m === 'GET') {
     if (!empty($_GET['opciones'])) {
         // Se leen de las tablas pequeñas (usuarios y documentos), no de toda la bitácora.
         $docs = q('SELECT id AS doc_id, nombre AS doc, sucursal FROM documentos ORDER BY creado_en DESC LIMIT 300')->fetchAll();
-        if ($u['rol'] === 'qf' && $u['sucursal'] !== '') $docs = array_values(array_filter($docs, fn($d) => can_see_doc($u, $d)));
+        $usuarios = q('SELECT usuario, nombre, sucursal FROM usuarios ORDER BY nombre')->fetchAll();
+        if ($u['rol'] === 'qf') {
+            $docs = array_values(array_filter($docs, fn($d) => can_see_doc($u, $d)));
+            $usuarios = array_values(array_filter($usuarios, fn($x) => $x['usuario'] === $u['usuario'] || same_branch($u['sucursal'], (string) $x['sucursal'])));
+        }
         out(['ok' => true,
-            'usuarios' => q('SELECT usuario, nombre FROM usuarios ORDER BY nombre')->fetchAll(),
+            'usuarios' => array_map(fn($x) => ['usuario' => $x['usuario'], 'nombre' => $x['nombre']], $usuarios),
             'acciones' => array_column(q('SELECT DISTINCT accion FROM bitacora ORDER BY accion')->fetchAll(), 'accion'),
             'documentos' => array_map(fn($d) => ['doc_id' => $d['doc_id'], 'doc' => $d['doc']], $docs),
         ]);

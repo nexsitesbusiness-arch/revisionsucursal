@@ -2,6 +2,45 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 24-11-2026 · Correcciones de la auditoría (parte 1)
+
+Se corrigieron los errores críticos y altos del informe parcial de auditoría (7 de 30 agentes) y varios medios.
+
+**El servidor ahora hace cumplir el proceso** (antes confiaba en lo que mandaba la app):
+- Un documento nuevo nace siempre abierto, sin conteo, sin revisiones ni aprobación, aunque la API reciba otra cosa. Antes una QF podía crear un inventario ya "aprobado".
+- Aprobar exige que no quede nada por revisar **y** una observación general de cierre, para todos los roles (también el administrador). La fecha de aprobación, la de fin del conteo y la de inicio de la revisión las pone el servidor; la de inicio de la revisión se guarda una sola vez.
+- **Reabrir borra la aprobación, la observación del cierre y las revisiones**: al volver a cerrar, la QF revisa de nuevo. La QF reabre mientras no esté aprobado; el administrador también después. La app avisa antes ("Anular aprobación y reabrir").
+- "Contó" queda a nombre de quien registró el conteo (último tramo), no de quien lo cerró; si lo cierra otra persona queda como `cerradoPor`.
+- **Sucursal obligatoria con servidor**: QF y auxiliar deben tener sucursal, y todo pedido o inventario también. Un usuario sin sucursal no ve nada y un documento sin sucursal solo lo ve el administrador (antes ambos veían o quedaban visibles para todas las sucursales).
+- El auxiliar ya no recibe los vencimientos leídos ni la observación del cierre; lo que envía no borra los vencimientos guardados.
+- La QF ve en la bitácora solo lo de su sucursal (sus documentos y personas), no los inicios de sesión de otras.
+- Tras aprobar no se pueden cambiar las evidencias.
+- Cambiar la propia contraseña cierra las otras sesiones de esa persona.
+- Con la sesión vencida, un cambio responde 401 (no 403) y trae un token nuevo; la app vuelve a pedir entrar sin recargar.
+- Las revisiones pendientes se cuentan igual que en la app (sin truncar decimales).
+
+**Conteo, sesión y varias tablets (app):**
+- "Ver diferencias" de la QF ya **no cierra el conteo** del auxiliar: ofrece "Ver avance" (sin cerrar) o "Cerrar el conteo". En el avance no se puede revisar, sortear ni aprobar.
+- **Dos tablets en el mismo documento ya no pierden registros**: si otra guardó antes, se une lo de ambas (lo que sumó cada una) y se vuelve a guardar. Si el conteo se cerró en otra tablet, se avisa.
+- Lo pendiente de guardar queda copiado en el equipo: sobrevive a recargar, a la sesión vencida o a la falta de señal, y se guarda al volver a entrar (la misma persona). Al minimizar la app se guarda de inmediato.
+- La bitácora pendiente de una persona ya no se registra a nombre de la siguiente que entra en la tablet.
+- Con servidor y sin señal al abrir, la app avisa "Sin conexión con el servidor" en vez de pasar al modo sin servidor y pedir crear otro administrador.
+- Al cerrar sesión se borra de la página lo que veía la persona anterior (reporte, listas).
+- Sin servidor, la sesión guardada vence a los 30 minutos sin uso, igual que con servidor.
+- Aprobar, cerrar y reabrir esperan la confirmación del servidor; si la rechaza, la tablet no queda "aprobada".
+
+**Cálculos e importación:**
+- El Excel se lee con sus números reales (no con el texto con formato): un costo con decimales ya no se multiplica por 1.000. Se leen bien la notación científica, los negativos entre paréntesis y "0,125".
+- Un producto que llegó con otro lote se valoriza con el costo del producto del pedido (antes valía $0) y su vencimiento se guarda igual.
+- El tiempo del conteo muestra como pausa el tiempo sin registros antes del cierre.
+- Porcentajes: no muestran 100 % si falta algo.
+
+**Otros:** observación obligatoria en cada revisión de producto; doble clic ya no crea documentos duplicados; el auxiliar no ve vencimientos en "varios lotes"; fechas inválidas muestran "—" en vez de romper el inicio; "Pedido aprobado" ya no dice "Inventario aprobado"; error de cámara en español; plural "1 producto"; la revisión aleatoria no ofrece grupos sin productos.
+
+**Pruebas:** 22 pruebas nuevas en `smoke_api.sh` (75 en total) y una prueba de navegador nueva, `servidor/tests/navegador_auditoria.js` (17 comprobaciones con dos tablets, sesión vencida, bitácora, sin señal y reabrir).
+
+**Pendiente de la auditoría:** ABC con costos incompletos, "Deshacer" tras bajar a 0, botón atrás del navegador, detalles visuales menores, y los 23 agentes que no alcanzaron a correr.
+
 ## 20-11-2026 · Tiempo del conteo más claro
 
 - La tarjeta **Tiempo del conteo** del reporte muestra: horario (con fecha), tiempo total, tiempo **contando** con el % del total, tiempo **en pausa** con cuántas pausas, y el **ritmo** (registros por minuto contando).

@@ -35,7 +35,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (40 pruebas de la API), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (75 pruebas de la API), navegador_auditoria.js (Playwright), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -43,7 +43,7 @@ servidor/tests/   smoke_api.sh (40 pruebas de la API), reset_db_local.sh, genera
 - **Conexión:** `db()` en `servidor/lib.php`, datos desde variables de entorno (`DB_SOCKET` o `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASS`). Nunca credenciales en el código.
 - **Consultas:** siempre `q($sql, $params)` con parámetros, nunca concatenar datos del usuario.
 - **Permisos:** `require_login()`, `require_role([...])`, `can_see_doc($u, $doc)` (QF y auxiliar solo ven su sucursal). Toda petición que cambia datos exige el encabezado `X-CSRF-Token`.
-- **Documentos:** se guardan completos como JSON en `documentos.datos`, con `version` para detectar choques entre tablets (409). `resumen` guarda los totales para la lista liviana.
+- **Documentos:** se guardan completos como JSON en `documentos.datos`, con `version` para detectar choques entre tablets (409). `resumen` guarda los totales para la lista liviana. Al crear (`new_doc()`), el servidor solo acepta los datos de carga (lista blanca). En un 409 la app une sus cambios con los del servidor (`mergeLocal()`: diferencia de cada conteo respecto de `_base`) y reintenta; lo pendiente se copia en `localStorage` (`revision-pendientes`) y se recupera al volver a entrar (`restorePending()`).
 - **Rareza de PHP:** un objeto JSON vacío `{}` vuelve como lista `[]`. Por eso existen `doc_fix_maps()` (servidor) y `normDoc()` (app) para `counts`, `evid`, `review`, `recount` y `venc`. No quitarlos.
 - **Bitácora:** en la app, todo pasa por `audit(accion, extra)`. En el servidor, `audit_server()`, que pone usuario, IP y equipo; la app no puede falsificarlos.
 
@@ -53,7 +53,9 @@ servidor/tests/   smoke_api.sh (40 pruebas de la API), reset_db_local.sh, genera
 
 1. **El auxiliar cuenta a ciegas.** Nunca debe recibir `cantidad` ni `precio` del sistema: el servidor los quita en `doc_for_user()`. Al finalizar ve solo "Conteo finalizado", sin totales ni avisos de correcto o incorrecto (tampoco "lote distinto").
 2. **Clase ABC:** se ordenan las desviaciones por valor absoluto. A son las que suman el primer 80 % del valor, B el siguiente 15 % y C el resto. Sin costos, se calcula por unidades.
-3. **El QF debe revisar TODO** lo que tiene diferencia y lo que salió en la muestra aleatoria. Por cada uno marca "correcta" o "corregida" (con la cantidad real) y deja una observación. **Aprobar** se bloquea en la app y en el servidor (`pending_reviews`) mientras quede algo pendiente.
+3. **El QF debe revisar TODO** lo que tiene diferencia y lo que salió en la muestra aleatoria. Por cada uno marca "correcta" o "corregida" (con la cantidad real) y deja una observación (obligatoria). **Aprobar** se bloquea en la app y en el servidor (`pending_reviews` + `obsCierre`) mientras quede algo pendiente, para todos los roles. Solo se revisa y aprueba con el conteo **cerrado**: "Ver diferencias" sobre un conteo abierto muestra un avance sin cerrarlo.
+3a. **Reabrir** borra aprobación, `obsCierre`, `revisionIni` y revisiones (app y servidor). La QF reabre mientras no esté aprobado; el admin, siempre.
+3b. **Sucursal (con servidor):** QF y auxiliar deben tenerla; todo documento también. `same_branch()` devuelve falso si falta: sin sucursal no se ve nada (salvo el admin).
 4. **Revisión aleatoria:** el QF elige el estrato (caros, medios o baratos) y N productos; el azar usa `crypto.getRandomValues`.
 5. **Tiempo del conteo (tramos y pausas):** cada registro del conteo extiende el tramo actual (`o.tramos = [{ini, fin, n, por}]`, ver `markActivity()`); si pasan más de `PAUSA_MIN` (5) minutos sin registrar, lo siguiente abre un tramo nuevo y la diferencia es una pausa. El reporte del QF muestra inicio, fin, tiempo total, tiempo contando, pausas y cada tramo; también va al Excel (hoja "Tiempo del conteo") y a la bitácora ("Retomó el conteo tras una pausa").
 5a. **Tiempos del proceso:** el reporte muestra los hitos carga (`creado`) → inicio del conteo (primer tramo) → fin (`finishedAt`, lo pone el servidor) → inicio de la revisión (`revisionIni`, la primera vez que la QF abre el reporte; solo QF/admin pueden guardarlo) → aprobación (`verifiedAt`), con las esperas y duraciones entre cada uno y el total. Si un reloj está mal y una duración da negativa, se muestra "—".
@@ -75,7 +77,8 @@ servidor/tests/   smoke_api.sh (40 pruebas de la API), reset_db_local.sh, genera
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla"
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (75 pruebas)
+bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 python3 -m http.server 8765                           # modo sin servidor
 ```
 

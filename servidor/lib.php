@@ -136,9 +136,14 @@ function require_role(array $roles): array {
 // Todo cambio (POST/PUT/DELETE) debe traer el token CSRF de la sesión.
 function require_csrf(): void {
     $t = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if (!is_string($t) || !hash_equals($_SESSION['csrf'] ?? '', $t)) fail('La solicitud no es válida. Recarga la página.', 403);
+    if (is_string($t) && hash_equals($_SESSION['csrf'] ?? '', $t)) return;
+    // Se devuelve el token vigente para que la app pueda reintentar sin recargar.
+    // Si la sesión ya terminó (por ejemplo, por inactividad), se responde 401 para que la app pida entrar de nuevo.
+    $publico = in_array(basename($_SERVER['SCRIPT_NAME'] ?? ''), ['login.php', 'setup.php', 'logout.php'], true);
+    if (empty($_SESSION['uid']) && !$publico) fail('Tu sesión terminó. Vuelve a entrar.', 401, ['csrf' => $_SESSION['csrf'] ?? '']);
+    fail('La solicitud no es válida. Recarga la página.', 403, ['csrf' => $_SESSION['csrf'] ?? '', 'csrf_invalido' => true]);
 }
-// Un usuario con sucursal asignada solo ve documentos de su sucursal (o sin sucursal).
+// QF y auxiliar solo ven documentos de su propia sucursal.
 function can_see_doc(array $u, array $doc): bool {
     if ($u['rol'] === 'admin') return true;
     return same_branch($u['sucursal'], (string) ($doc['sucursal'] ?? ''));
@@ -147,7 +152,8 @@ function can_see_doc(array $u, array $doc): bool {
 function same_branch(string $a, string $b): bool {
     $n = fn($s) => preg_replace('/\s+/u', ' ', mb_strtolower(trim($s)));
     $a = $n($a); $b = $n($b);
-    if ($a === '' || $b === '') return true;
+    // Sin sucursal no hay coincidencia: un usuario sin sucursal no ve nada, y un documento sin sucursal solo lo ve el administrador.
+    if ($a === '' || $b === '') return false;
     $ca = preg_match('/\b[a-z]{2}\d{3,}\b/u', $a, $m1) ? $m1[0] : '';
     $cb = preg_match('/\b[a-z]{2}\d{3,}\b/u', $b, $m2) ? $m2[0] : '';
     return $ca !== '' && $cb !== '' ? $ca === $cb : $a === $b;
@@ -245,7 +251,8 @@ function doc_for_user(array $d, array $u): array {
         $d['items'][$k]['precio'] = 0;
         unset($d['items'][$k]['vencimiento']); // el vencimiento lo audita la QF
     }
-    unset($d['review'], $d['recount'], $d['samples'], $d['recountBy']);
+    // Tampoco revisiones, vencimientos leídos ni la observación del cierre (los audita la QF).
+    unset($d['review'], $d['recount'], $d['samples'], $d['recountBy'], $d['venc'], $d['obsCierre']);
     return doc_fix_maps($d);
 }
 // Resumen para listar documentos sin enviar todos los productos.
@@ -258,17 +265,17 @@ function doc_resumen(array $d): array {
     $contados = 0; $unid = 0; $desv = 0; $pend = 0;
     foreach ($d['items'] ?? [] as $it) {
         $id = $it['id'] ?? '';
-        $c = (int) ($counts[$id] ?? 0);
+        $c = (float) ($counts[$id] ?? 0);
         if ($c > 0) $contados++;
         $unid += $c;
-        $dif = $c - (int) ($it['cantidad'] ?? 0);
-        if ($dif !== 0) $desv++;
-        if (($dif !== 0 || isset($sample[$id])) && !isset($rev[$id]) && !isset($old[$id])) $pend++;
+        $dif = abs($c - (float) ($it['cantidad'] ?? 0)) > 1e-9; // misma regla que la app (sin truncar decimales)
+        if ($dif) $desv++;
+        if (($dif || isset($sample[$id])) && !isset($rev[$id]) && !isset($old[$id])) $pend++;
     }
     foreach ($d['extras'] ?? [] as $x) {
-        $c = (int) ($x['cantidad'] ?? 0);
+        $c = (float) ($x['cantidad'] ?? 0);
         $unid += $c;
-        if ($c !== 0) { $desv++; if (!isset($rev[$x['id'] ?? '']) && !isset($old[$x['id'] ?? ''])) $pend++; }
+        if ($c != 0) { $desv++; if (!isset($rev[$x['id'] ?? '']) && !isset($old[$x['id'] ?? ''])) $pend++; }
     }
     return [
         'tipo' => $d['tipo'] ?? 'pedido', 'nombre' => $d['nombre'] ?? '', 'sucursal' => $d['sucursal'] ?? '', 'fechaSistema' => $d['fechaSistema'] ?? '',

@@ -449,6 +449,8 @@ table.log td.when { white-space: nowrap; }
 .privacy-doc ul { margin: 4px 0; padding-left: 18px; }
 
 /* Tiempo del conteo (tramos y pausas) */
+.banner-avance { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); margin-bottom: 14px; }
+.banner-avance .ic { flex: none; margin-top: 2px; }
 .tiempo { margin-bottom: 14px; display: grid; gap: 12px; }
 .tiempo-head { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; justify-content: space-between; }
 .tiempo-head .card-title { margin: 0; display: flex; align-items: center; gap: 8px; }

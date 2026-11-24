@@ -61,7 +61,7 @@ check "Auxiliar no puede aprobar" "$(call aux PUT 'documentos.php?id=doc000001' 
 check "Auxiliar no puede marcar el inicio de la revisión" "$(grep -c revisionIni "$T/out")" 0
 check "QF no puede aprobar con pendientes" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":4,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1}}')" 409
 check "QF revisa" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":4,"documento":{"counts":{"i1":59,"i2":6},"revisionIni":456,"review":{"i2":{"decision":"correcta","obs":"ok"}}}}')" 200
-check "Queda la hora en que la QF empezó a revisar" "$(grep -c '"revisionIni":456' "$T/out")" 1
+check "Queda la hora en que la QF empezó a revisar (la pone el servidor)" "$(grep -c '"revisionIni":[0-9]\{13\}' "$T/out")" 1
 check "QF aprueba" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":5,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1,"obsCierre":"  Sin novedades en bodega  "}}')" 200
 check "Queda la observación general del cierre" "$(grep -c '"obsCierre":"Sin novedades en bodega"' "$T/out")" 1
 check "Aprobado queda a nombre del QF" "$(grep -c '"verifiedBy":"Carla QF"' "$T/out")" 1
@@ -75,6 +75,44 @@ check "Auxiliar sí registra su actividad" "$(call aux POST bitacora.php '{"even
 call admin GET bitacora.php >/dev/null
 check "El usuario del evento lo pone el servidor (no el cliente)" "$(grep -o '"usuario":"pedro","nombre":"Pedro Aux","rol":"auxiliar","accion":"Registró cantidad"' "$T/out" | wc -l | tr -d ' ')" 1
 check "Integridad OK" "$(call admin GET 'bitacora.php?verificar=1' >/dev/null; grep -c '"integra":true' "$T/out")" 1
+echo "Reglas del proceso (auditoría 24-11-2026):"
+ver() { sed -E 's/.*"_version":([0-9]+).*/\1/' "$T/out"; }
+TRAMPA='{"documento":{"id":"docaud001","tipo":"inventario","nombre":"Trampa","sucursal":"CL0099 CENTRO","items":[{"id":"t1","producto":"X","cantidad":10,"precio":100}],"counts":{"t1":10},"finishedAt":1700000000000,"verifiedAt":1700000001000,"verifiedBy":"Otra Persona","contadoPor":"Pedro","obsCierre":"todo ok","review":{"t1":{"decision":"correcta"}},"creado":1}}'
+check "QF crea inventario aunque mande datos de estado" "$(call qf POST documentos.php "$TRAMPA")" 200
+check "El documento nuevo nace sin conteo, sin cierre y sin aprobación" "$(grep -c '"counts":{}' "$T/out")$(grep -c 'verifiedAt\|obsCierre\|contadoPor\|"review"' "$T/out")" 10
+check "Lo creó quien inició sesión" "$(grep -c '"creadoPor":"Carla QF"' "$T/out")" 1
+check "Documento sin sucursal es rechazado" "$(call admin POST documentos.php '{"documento":{"id":"docaud002","tipo":"pedido","nombre":"Sin sucursal","sucursal":"","items":[{"id":"x","producto":"X","cantidad":1}]}}')" 400
+check "QF sin sucursal es rechazada" "$(call admin POST usuarios.php '{"nombre":"QF Sin","usuario":"qfsin","rol":"qf","sucursal":"","clave":"Revisa2026"}')" 400
+DOCA='{"documento":{"id":"docaud003","tipo":"inventario","nombre":"Ciclo","sucursal":"CL0099 CENTRO","items":[{"id":"a1","producto":"A","cantidad":10,"precio":100},{"id":"a2","producto":"B","cantidad":5,"precio":50,"vencimiento":"2026-12-01"}]}}'
+call admin POST documentos.php "$DOCA" >/dev/null; v=$(ver)
+call aux PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"counts\":{\"a1\":10,\"a2\":3},\"venc\":{\"a2\":\"2026-12-01\"},\"tramos\":[{\"ini\":1000,\"fin\":2000,\"n\":2,\"por\":\"Pedro Aux\"}]}}" >/dev/null; v=$(ver)
+check "El auxiliar no recibe los vencimientos leídos" "$(grep -c '"venc"' "$T/out")" 0
+call aux PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"counts\":{\"a1\":10,\"a2\":3},\"venc\":{}}}" >/dev/null; v=$(ver)
+check "Lo que manda el auxiliar no borra los vencimientos guardados" "$(call qf GET 'documentos.php?id=docaud003' >/dev/null; grep -c '"venc":{"a2":"2026-12-01"}' "$T/out")" 1
+call qf PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"finishedAt\":1}}" >/dev/null; v=$(ver)
+check "Si la QF cierra el conteo, 'contó' sigue siendo quien contó" "$(grep -c '"contadoPor":"Pedro Aux"' "$T/out")" 1
+check "Admin no puede aprobar con pendientes" "$(call admin PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"x\"}}")" 409
+call qf PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"revisionIni\":5,\"review\":{\"a2\":{\"decision\":\"correcta\",\"obs\":\"ok\"}}}}" >/dev/null; v=$(ver); ri=$(sed -E 's/.*"revisionIni":([0-9]+).*/\1/' "$T/out")
+call qf PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"revisionIni\":7}}" >/dev/null; v=$(ver)
+check "La hora de inicio de la revisión no se puede sobrescribir" "$(grep -c "\"revisionIni\":$ri" "$T/out")" 1
+check "Aprobar sin observación de cierre es rechazado" "$(call qf PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"  \"}}")" 400
+check "Admin aprueba con observación" "$(call admin PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"Cierre\"}}")" 200
+v=$(ver)
+check "La fecha de aprobación la pone el servidor" "$(grep -c '"verifiedAt":1[,}]' "$T/out")" 0
+call qf PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"evid\":{\"a1\":{\"nota\":\"cambiada\"}}}}" >/dev/null; v=$(ver)
+check "Tras aprobar no se pueden cambiar las evidencias" "$(call qf GET 'documentos.php?id=docaud003' >/dev/null; grep -c 'cambiada' "$T/out")" 0
+check "Admin reabre un documento aprobado" "$(call admin PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"finishedAt\":null}}")" 200
+check "Al reabrir se borran aprobación, cierre y revisiones" "$(grep -c 'verifiedAt\|obsCierre\|revisionIni' "$T/out")$(grep -c '"review":{}' "$T/out")" 01
+call ana POST bitacora.php '{"eventos":[{"accion":"Evento de otra sucursal","detalle":"ana"}]}' >/dev/null
+check "La QF no ve la actividad de otras sucursales" "$(call qf GET 'bitacora.php?limite=500' >/dev/null; grep -c 'Evento de otra sucursal' "$T/out")" 0
+check "El admin sí la ve" "$(call admin GET 'bitacora.php?limite=500' >/dev/null; grep -c 'Evento de otra sucursal' "$T/out")" 1
+call admin POST usuarios.php '{"nombre":"QF Dos","usuario":"qfdos","rol":"qf","sucursal":"CL0099 CENTRO","clave":"Revisa2026"}' >/dev/null
+call qf2a POST login.php '{"usuario":"qfdos","clave":"Revisa2026"}' >/dev/null; call qf2b POST login.php '{"usuario":"qfdos","clave":"Revisa2026"}' >/dev/null
+check "Cambiar la clave funciona" "$(call qf2a POST clave.php '{"actual":"Revisa2026","nueva":"Nueva2026x"}')" 200
+check "Cambiar la clave cierra las otras sesiones del usuario" "$(call qf2b GET documentos.php)" 401
+check "La sesión donde se cambió sigue abierta" "$(call qf2a GET documentos.php)" 200
+call qf2a POST logout.php >/dev/null
+check "Sesión terminada: un cambio responde 401 (no 403) y trae token nuevo" "$(curl -s -o "$T/out" -w '%{http_code}' -b "$T/qf2a" -c "$T/qf2a" -X PUT -H 'Content-Type: application/json' -H 'X-CSRF-Token: viejo' --data '{}' "$BASE/api/documentos.php?id=docaud003")$(grep -c '"csrf":"[a-f0-9]' "$T/out")" 4011
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429
