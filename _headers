@@ -8,3 +8,7 @@
 
 /vendor/zxing/zxing_reader.wasm
   Content-Type: application/wasm
+
+# Hilo del "Mapa del rack" (OpenCV.js necesita eval): permitido solo en ese hilo, sin acceso a la página.
+/mapa-worker.js
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'

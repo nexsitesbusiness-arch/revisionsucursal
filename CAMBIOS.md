@@ -2,6 +2,19 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 01-12-2026 · Mapa del rack (prototipo)
+
+- Nuevo botón **Mapa del rack** en el conteo: se saca una **foto de lejos** del rack completo (el mapa) y luego se **pasa la cámara de cerca**. Lo revisado se pinta de verde y cada caja se cuenta **una sola vez por su lugar**: dos cajas iguales en distinto lugar son dos cajas, y volver a pasar por una repisa no suma de nuevo. Al terminar, se confirma y se suma al conteo (bitácora: "Contó con mapa del rack").
+  - *Decisión (pedido de Bastian):* la foto de lejos sirve de guía para saber qué parte ya se pasó; los códigos se leen de cerca.
+  - *Decisión:* ante la duda, contar de menos y nunca de más. Hay cuatro controles contra ubicar mal una imagen (movimiento creíble, búsqueda guiada, parecido con el mapa y control por códigos).
+- Motor nuevo: **OpenCV.js 4.12.0** (`vendor/opencv/`, Apache 2.0, ~11 MB) en un **hilo aparte** (`mapa-worker.js`). Se descarga solo al usar el mapa y queda guardado para trabajar sin internet.
+  - *Seguridad:* OpenCV necesita `eval`. No se abrió ese permiso en la página: solo el hilo del mapa lo tiene (cabecera propia en `_headers` y `apache.conf`), y ese hilo no tiene acceso a la página.
+  - Las fotos y el video del rack no se guardan ni salen de la tablet.
+- Pruebas con racks ficticios (`servidor/tests/mapa_escena.py` y `navegador_mapa.js`, con cámara simulada en la app real): 16 de 16 cajas en la escena normal y en la difícil (8 cajas idénticas seguidas, mapa inclinado y con otra luz), pasando dos veces, sin ninguna caja de más. En el banco de pruebas del motor, al procesar menos imágenes (como si se pasara más rápido) cuenta de menos, nunca de más.
+  - **Pendiente:** probarlo con mini-racks y tablets reales (luz, reflejos, velocidad de la tablet).
+- **Corrección:** en el conteo por foto, una caja que mostraba su EAN y su DataMatrix contaba 2. Ahora cuenta 1 (cada DataMatrix se une al EAN más cercano del mismo producto).
+- En el celular, "Foto" y "Mapa del rack" quedan solo con ícono para que la fila quepa en la pantalla.
+
 ## 24-11-2026 · Correcciones de la auditoría (parte 2)
 
 Se corrigió todo lo que quedaba del informe parcial (medios y bajos):

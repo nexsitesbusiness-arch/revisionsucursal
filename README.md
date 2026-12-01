@@ -69,10 +69,29 @@ El escáner usa **ZXing-C++** (WebAssembly), incluido en la app (`vendor/zxing/`
 - Lee **EAN-13/8, UPC, Code 128/39/93, ITF, Codabar, GS1 DataBar, DataMatrix (con lote y vencimiento) y QR**, también códigos pequeños, inclinados, borrosos o con poco contraste.
 - Funciona igual en **iPhone/iPad, Android y computador**, y **sin internet** (queda guardado en el equipo).
 - Lee solo lo que está dentro del **recuadro** de la cámara. Un código cuenta **una vez mientras siga a la vista**: para sumar otra caja igual, se saca del recuadro y se vuelve a mostrar (o se usa *Unidades por escaneo*).
-- **Foto:** si la cámara en vivo no abre o un código cuesta, el botón *Foto* lee el código desde una foto. Si la foto muestra **varias cajas**, lee todos los códigos, dice cuántas cajas hay de cada producto y las suma al conteo después de confirmar.
+- **Foto:** si la cámara en vivo no abre o un código cuesta, el botón *Foto* lee el código desde una foto. Si la foto muestra **varias cajas**, lee todos los códigos, dice cuántas cajas hay de cada producto y las suma al conteo después de confirmar. Si una caja muestra su EAN y su DataMatrix, cuenta 1.
 - Linterna, si el equipo la tiene.
 
 En pruebas con 20 imágenes difíciles (códigos chicos, rotados, borrosos y de bajo contraste), el lector actual leyó 20 de 20; el anterior (html5-qrcode) leía 12 de 20.
+
+## Mapa del rack (contar un mini-rack pasando la cámara)
+
+Para contar un mini-rack completo sin repetir cajas, en el conteo se toca **Mapa del rack**:
+
+1. **Foto de lejos** del rack completo. Es el **mapa**: no se lee ningún código en ella, sirve para saber dónde se está.
+2. **Pasar la cámara de cerca** (a unos 20 cm), despacio, repisa por repisa. La app ubica cada imagen dentro del mapa:
+   - lo ya revisado se pinta de **verde** y lo que falta queda **gris**;
+   - cada caja leída aparece numerada en su lugar. **Dos cajas iguales en distinto lugar son dos cajas; la misma caja vista otra vez no se vuelve a contar**, aunque se pase de nuevo por la repisa.
+3. **Terminar y sumar**: muestra cuántas cajas de cada producto se contaron y, al confirmar, las suma al conteo (queda en la bitácora como "Contó con mapa del rack").
+
+Requisitos y límites:
+- Cada caja debe mostrar su **código hacia el frente** (EAN o DataMatrix). Las cajas tapadas o con el código de lado no se ven: se cuentan aparte (pistola, buscador o + / −).
+- La foto de lejos debe mostrar el **rack completo**, derecha y con luz. Si una parte no sale en la foto, esa parte no se puede ubicar.
+- Si se pasa muy rápido, algunas cajas pueden quedar sin contar (nunca se cuentan de más): se ven sin número o en zona gris, y basta con volver a pasar por ahí.
+- Las fotos y el video **no se guardan ni salen de la tablet**.
+- El motor usa **OpenCV.js** (`vendor/opencv/`, ~11 MB, Apache 2.0) en un hilo aparte (`mapa-worker.js`). Se descarga la primera vez que se abre el mapa y queda guardado para usarlo sin internet.
+
+Probado con racks simulados (`servidor/tests/mapa_escena.py`): 16 de 16 cajas, también con 8 cajas idénticas seguidas, mapa inclinado y pasando dos veces, sin ninguna caja de más. **Falta probarlo con racks y cámaras reales.**
 
 ## Tiempo del conteo
 

@@ -323,7 +323,7 @@
     }
     views.forEach((v) => { $('#view-' + v).hidden = v !== view; });
     $('#title').textContent = title || '';
-    if (view !== 'count') stopScanner();
+    if (view !== 'count') { stopScanner(); cerrarMapa(); }
     window.scrollTo(0, 0);
     // Historial: el botón atrás del navegador (o el gesto de Android) vuelve a la pantalla anterior,
     // y al recargar se vuelve a la misma pantalla.
@@ -1612,10 +1612,35 @@
   async function decodeAll(src) {
     await loadZXing();
     const res = await ZXingWASM.readBarcodes(src, { ...ZX_OPTS, maxNumberOfSymbols: 120 });
-    return res.filter((r) => r.isValid && r.text).map((r) => ({ text: r.text, formato: r.format }));
+    return res.filter((r) => r.isValid && r.text).map((r) => ({ text: r.text, formato: r.format, puntos: puntosDe(r) }));
+  }
+  const puntosDe = (r) => (r.position ? [r.position.topLeft, r.position.topRight, r.position.bottomRight, r.position.bottomLeft].map((q) => [q.x, q.y]) : null);
+  // Una caja puede mostrar su EAN y su DataMatrix (mismo producto): esos dos cuentan 1.
+  // Cada DataMatrix se une al EAN más cercano del mismo producto si está a menos de ~1,4 anchos de código.
+  // Dos EAN nunca se unen entre sí (una caja no trae dos EAN), ni dos DataMatrix.
+  function unirMismaCaja(lecturas) {
+    const centro = (p) => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
+    const lado = (p) => Math.max(...p.map((q, i) => Math.hypot(q[0] - p[(i + 1) % p.length][0], q[1] - p[(i + 1) % p.length][1])));
+    const esDM = (l) => /DataMatrix/i.test(l.formato || '');
+    const eans = lecturas.filter((l) => !esDM(l)).map((l) => ({ ...l, par: null }));
+    const cajas = [...eans];
+    for (const dm of lecturas.filter(esDM)) {
+      let mejor = null, dist = Infinity;
+      if (dm.puntos) {
+        const [x, y] = centro(dm.puntos);
+        for (const e of eans) {
+          if (e.par || !e.puntos) continue;
+          const [ex, ey] = centro(e.puntos), d = Math.hypot(ex - x, ey - y);
+          if (d < lado(e.puntos) * 1.4 && d < dist) { mejor = e; dist = d; }
+        }
+      }
+      if (mejor) { mejor.par = dm; mejor.text = dm.text; } // se usa el DataMatrix: trae lote y vencimiento
+      else cajas.push(dm);
+    }
+    return cajas;
   }
   // Para pruebas y diagnóstico.
-  window.__zx = { decodeImage, loadZXing };
+  window.__zx = { decodeImage, loadZXing, decodeAll: (f) => decodeAll(f), unirMismaCaja: (l) => unirMismaCaja(l) };
 
   let scanner = null, lastCode = '', lastTime = 0;
   $('#btnScan').onclick = () => (scanner ? stopScanner() : startScanner());
@@ -1740,12 +1765,14 @@
     for (const c of codes) {
       const { it, code } = itemForCode(c.text);
       const k = it ? 'i:' + it.producto : 'c:' + code;
-      const g = groups.get(k) || { nombre: it ? it.producto : null, code, n: 0, raws: [] };
-      g.n++; g.raws.push(c.text); groups.set(k, g);
+      const g = groups.get(k) || { nombre: it ? it.producto : null, code, lecturas: [] };
+      g.lecturas.push(c); groups.set(k, g);
     }
+    for (const g of groups.values()) { g.raws = unirMismaCaja(g.lecturas).map((c) => c.text); g.n = g.raws.length; }
     const known = [...groups.values()].filter((g) => g.nombre), unknown = [...groups.values()].filter((g) => !g.nombre);
-    const r = await ask({ title: `Se detectaron ${codes.length} códigos en la foto`,
-      html: `<p class="small muted">Cada código visible cuenta como una caja${per > 1 ? ` de <b>${per}</b> unidades (Unidades por escaneo)` : ''}. Revisa que no falte ni sobre ninguna antes de sumar.</p>
+    const nCajas = [...groups.values()].reduce((t, g) => t + g.n, 0);
+    const r = await ask({ title: `Se detectaron ${codes.length} códigos en la foto${nCajas !== codes.length ? ` · ${nCajas} ${nCajas === 1 ? 'caja' : 'cajas'}` : ''}`,
+      html: `<p class="small muted">Cada código visible cuenta como una caja (si una caja muestra su EAN y su DataMatrix, cuenta 1)${per > 1 ? ` de <b>${per}</b> unidades (Unidades por escaneo)` : ''}. Revisa que no falte ni sobre ninguna antes de sumar.</p>
         <ul class="foto-res">${known.map((g) => `<li><b>${esc(g.nombre)}</b><span>${g.n} ${g.n === 1 ? 'caja' : 'cajas'}${per > 1 ? ` · ${g.n * per} unid.` : ''}</span></li>`).join('')}
         ${unknown.map((g) => `<li class="otro"><span class="mono">${esc(g.code)}</span><span>${g.n} ${g.n === 1 ? 'caja' : 'cajas'} · no está en la lista (no se suma)</span></li>`).join('')}</ul>`,
       buttons: [{ label: 'Cancelar', value: '' }, ...(known.length ? [{ label: 'Sumar al conteo', value: 'ok', cls: 'primary' }] : [])] });
@@ -1754,6 +1781,202 @@
     audit('Contó desde foto', { detalle: known.map((g) => `${g.nombre}: ${g.n}`).join(' · ') + (unknown.length ? ` · ${unknown.reduce((s, g) => s + g.n, 0)} códigos fuera de la lista` : '') });
     flash(`${ic('check')}<span>Sumado desde la foto: ${known.map((g) => `${esc(g.nombre)} +${g.n * per}`).join(' · ')}</span>`, 'ok');
   }
+
+  // =========================================================
+  // MAPA DEL RACK: foto de lejos = mapa; al pasar la cámara de cerca, lo revisado se pinta de verde
+  // y cada caja se cuenta una sola vez según su lugar en el mapa (ver mapa.js).
+  // =========================================================
+  // El motor (OpenCV.js + mapa.js) corre en un hilo aparte (mapa-worker.js): OpenCV necesita eval y la página no lo permite.
+  let rmWorker = null, rmSeq = 0;
+  const rmEspera = new Map();
+  function workerMapa() {
+    if (rmWorker) return rmWorker;
+    rmWorker = new Worker('mapa-worker.js');
+    rmWorker.onmessage = (e) => { const f = rmEspera.get(e.data.id); if (f) { rmEspera.delete(e.data.id); f(e.data); } };
+    rmWorker.onerror = () => {
+      rmEspera.forEach((f) => f({ error: 'No se pudo cargar el módulo del mapa. La primera vez necesita internet; revisa la señal e intenta de nuevo.' }));
+      rmEspera.clear(); rmWorker.terminate(); rmWorker = null;
+    };
+    return rmWorker;
+  }
+  const rmPedir = (msg, transfer = []) => new Promise((resolve) => { const id = ++rmSeq; rmEspera.set(id, resolve); workerMapa().postMessage({ ...msg, id }, transfer); });
+  const rm = { listo: false, foto: null, stream: null, corriendo: false, cuadros: 0, ubicados: 0, cobertura: [], cajas: [] };
+  // Cajas que ya cuentan (vistas en su lugar al menos 2 veces, igual que VISTAS_PARA_CONTAR en mapa.js).
+  // Un código desconocido justo encima de una caja ya identificada es una mala lectura de esa caja: no se muestra.
+  const rmContadas = () => {
+    const ok = rm.cajas.filter((c) => c.vistas >= 2);
+    const conocidas = ok.filter((c) => c.nombre);
+    return ok.filter((c) => c.nombre || !conocidas.some((k) => Math.hypot(k.x - c.x, k.y - c.y) < Math.max(k.r || 0, c.r || 0)));
+  };
+  const RM_ANCHO = 640; // ancho del cuadro que se envía al hilo del mapa (igual que ANCHO_CUADRO en mapa.js)
+  const rmCuadro = document.createElement('canvas');
+  const rmChico = document.createElement('canvas');
+  const rmMascara = document.createElement('canvas');
+  const MOTIVOS_MAPA = {
+    'no reconozco esta parte': 'No reconozco esta parte del rack: aléjate un poco o vuelve a una zona verde.',
+    'ubicación dudosa': 'Ubicación dudosa: pasa más despacio y sin girar la tablet.',
+    'poco detalle': 'Poca luz o imagen desenfocada: acércate un poco o enciende la linterna.',
+  };
+  function rmEstado(cls, txt) { const e = $('#rmStatus'); e.className = 'rm-status ' + (cls || ''); e.textContent = txt; }
+  function rmDibujar() {
+    const c = $('#rmCanvas');
+    if (!rm.foto || !rm.listo) return;
+    const W = rm.foto.width, H = rm.foto.height;
+    if (c.width !== W) { c.width = W; c.height = H; rmMascara.width = W; rmMascara.height = H; }
+    const g = c.getContext('2d');
+    g.drawImage(rm.foto, 0, 0);
+    // Lo que falta queda gris; lo ya pasado se ve limpio y levemente verde.
+    const m = rmMascara.getContext('2d');
+    m.globalCompositeOperation = 'source-over'; m.clearRect(0, 0, W, H); m.fillStyle = 'rgba(20, 32, 46, 0.55)'; m.fillRect(0, 0, W, H);
+    m.globalCompositeOperation = 'destination-out';
+    for (const q of rm.cobertura) { m.beginPath(); q.forEach(([x, y], i) => (i ? m.lineTo(x, y) : m.moveTo(x, y))); m.closePath(); m.fill(); }
+    g.drawImage(rmMascara, 0, 0);
+    g.fillStyle = 'rgba(21, 122, 70, 0.12)';
+    for (const q of rm.cobertura) { g.beginPath(); q.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); }
+    // Cajas: verde y numerada si ya cuenta; amarilla chica si se vio una sola vez (falta confirmarla).
+    const R = Math.max(9, W / 140);
+    g.font = `bold ${Math.round(R * 1.1)}px Roboto, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let n = 0;
+    const valen = new Set(rmContadas());
+    for (const it of rm.cajas) {
+      if (!it.nombre && it.vistas >= 2 && !valen.has(it)) continue; // mala lectura sobre una caja conocida
+      const ok = it.vistas >= 2;
+      g.beginPath(); g.arc(it.x, it.y, ok ? R : R * 0.6, 0, Math.PI * 2);
+      g.fillStyle = ok ? (it.nombre ? '#157a46' : '#a8590a') : 'rgba(168, 89, 10, 0.8)'; g.fill();
+      g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
+      if (ok) { n++; g.fillStyle = '#fff'; g.fillText(String(n), it.x, it.y + 1); }
+    }
+    // Resumen por producto (lo contado en este mapa, no lo que dice el sistema).
+    const grupos = new Map();
+    for (const it of rmContadas()) { const k = it.nombre || 'Código ' + it.codigo; grupos.set(k, (grupos.get(k) || 0) + 1); }
+    $('#rmList').innerHTML = [...grupos].map(([k, v]) => `<li class="${k.startsWith('Código ') ? 'otro' : ''}"><b>${esc(k)}</b><span>${v} ${v === 1 ? 'caja' : 'cajas'}${k.startsWith('Código ') ? ' · no está en la lista' : ''}</span></li>`).join('');
+    $('#rmFinish').disabled = !rmContadas().some((i) => i.nombre);
+  }
+  function abrirMapa() {
+    stopScanner();
+    $('#rackMap').hidden = false;
+    $('#rmPaso').textContent = '1. Saca una foto de lejos donde salga el rack completo (bien derecha y con luz).';
+    rmEstado('', '');
+    $('#rmVacio').hidden = !!rm.foto;
+    $('#rackMap').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    audit('Abrió mapa del rack');
+  }
+  function detenerCamaraMapa() {
+    rm.corriendo = false;
+    if (rm.stream) { rm.stream.getTracks().forEach((t) => t.stop()); rm.stream = null; }
+    const v = $('#rmVideo'); v.srcObject = null; v.hidden = true;
+    $('#rmStart').innerHTML = ic('scan') + ' Pasar la cámara';
+  }
+  function cerrarMapa() {
+    if ($('#rackMap').hidden) return; // (también se llama al arrancar, antes de que exista el estado del mapa)
+    detenerCamaraMapa();
+    if (rmWorker) rmWorker.postMessage({ tipo: 'liberar' });
+    Object.assign(rm, { listo: false, foto: null, cuadros: 0, ubicados: 0, cobertura: [], cajas: [] });
+    const c = $('#rmCanvas'); c.removeAttribute('width'); c.removeAttribute('height');
+    $('#rmList').innerHTML = ''; $('#rmStart').disabled = true; $('#rmFinish').disabled = true;
+    $('#rackMap').hidden = true;
+  }
+  $('#btnRackMap').onclick = () => ($('#rackMap').hidden ? abrirMapa() : $('#rmClose').click());
+  $('#rmClose').onclick = async () => {
+    if (rmContadas().length) {
+      const r = await ask({ title: '¿Cerrar el mapa sin sumar?', html: '<p>Lo que contaste en este mapa todavía no se sumó al conteo y se perderá.</p>',
+        buttons: [{ label: 'Seguir en el mapa', value: '' }, { label: 'Cerrar sin sumar', value: 'ok', cls: 'danger' }] });
+      if (r.value !== 'ok') return;
+      audit('Cerró mapa del rack sin sumar', { detalle: `${rmContadas().length} cajas no sumadas` });
+    }
+    cerrarMapa();
+  };
+  $('#rmFoto').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    detenerCamaraMapa();
+    rmEstado('', 'Preparando el mapa… (la primera vez puede tardar: descarga el módulo del mapa)');
+    $('#rmStart').disabled = true;
+    try {
+      const img = await createImageBitmap(f);
+      // El mapa se trabaja a 2000 px de ancho como máximo (basta para ubicarse; en él no se lee ningún código).
+      const k = Math.min(1, 2000 / img.width);
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const [r] = await Promise.all([rmPedir({ tipo: 'mapa', img: c.getContext('2d').getImageData(0, 0, c.width, c.height) }), loadZXing()]);
+      if (r.error) throw new Error(r.error);
+      Object.assign(rm, { listo: true, foto: c, cuadros: 0, ubicados: 0, cobertura: [], cajas: [] });
+      $('#rmVacio').hidden = true;
+      $('#rmStart').disabled = false;
+      $('#rmPaso').textContent = '2. Pasa la cámara de cerca (a unos 20 cm), despacio y repisa por repisa. Lo revisado se pinta de verde.';
+      rmEstado('ok', 'Mapa listo. Toca "Pasar la cámara".');
+      rmDibujar();
+      audit('Sacó foto del rack para el mapa');
+    } catch (err) { rmEstado('warn', err.message || 'No se pudo preparar el mapa.'); }
+  };
+  $('#rmStart').onclick = async () => {
+    if (!rm.listo) return;
+    if (rm.corriendo) { detenerCamaraMapa(); rmEstado('', 'Cámara en pausa. Puedes seguir o terminar y sumar.'); return; }
+    try {
+      rm.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    } catch (err) { return rmEstado('warn', camaraError(err)); }
+    const v = $('#rmVideo'); v.srcObject = rm.stream; v.hidden = false; await v.play();
+    rm.corriendo = true;
+    workerMapa().postMessage({ tipo: 'reiniciar' });
+    $('#rmStart').innerHTML = ic('x') + ' Pausar cámara';
+    rmCiclo();
+  };
+  // Un cuadro a la vez: se leen los códigos aquí (imagen completa) y el hilo del mapa lo ubica (imagen achicada).
+  async function rmCiclo() {
+    if (!rm.corriendo || !rm.listo) return;
+    const v = $('#rmVideo');
+    if (v.videoWidth) {
+      rmCuadro.width = v.videoWidth; rmCuadro.height = v.videoHeight;
+      const ctx = rmCuadro.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(v, 0, 0);
+      const k = RM_ANCHO / rmCuadro.width;
+      rmChico.width = RM_ANCHO; rmChico.height = Math.round(rmCuadro.height * k);
+      rmChico.getContext('2d').drawImage(rmCuadro, 0, 0, rmChico.width, rmChico.height);
+      let lecturas = [];
+      try {
+        // Solo los formatos de las cajas de remedios (EAN/UPC y DataMatrix): menos lecturas falsas.
+        const res = await ZXingWASM.readBarcodes(ctx.getImageData(0, 0, rmCuadro.width, rmCuadro.height), { ...ZX_OPTS, formats: ['EAN13', 'EAN8', 'UPCA', 'UPCE', 'DataMatrix'], maxNumberOfSymbols: 30, tryRotate: false, tryInvert: false });
+        lecturas = res.filter((r) => r.isValid && r.text && r.position);
+      } catch (e) { /* cuadro sin lectura */ }
+      const codigos = lecturas.map((r) => { const { it, code } = itemForCode(r.text); return { clave: it ? it.id : 'c:' + code, nombre: it ? it.producto : null, codigo: r.text, ancho1d: !/DataMatrix|QR/i.test(r.format), puntos: puntosDe(r).map(([x, y]) => [x * k, y * k]) }; });
+      const img = rmChico.getContext('2d').getImageData(0, 0, rmChico.width, rmChico.height);
+      const r = await rmPedir({ tipo: 'cuadro', img, codigos, t: Date.now() }, [img.data.buffer]);
+      if (!rm.corriendo && !rm.listo) return;
+      rm.cuadros++;
+      if (r.error) rmEstado('warn', r.error);
+      else if (r.ok && !r.conflicto) {
+        rm.ubicados++;
+        if (r.quad) rm.cobertura.push(r.quad);
+        rm.cajas = r.cajas;
+        rmEstado('ok', `Ubicado · ${rmContadas().length} cajas en el mapa`);
+        if (r.nuevas) beep(true);
+      } else if (r.conflicto) rmEstado('warn', 'Se perdió la ubicación: vuelve a una zona verde del mapa y sigue desde ahí.');
+      else rmEstado('warn', MOTIVOS_MAPA[r.motivo] || 'Buscando dónde estás en el mapa…');
+      rmDibujar();
+    }
+    if (rm.corriendo) setTimeout(rmCiclo, 30);
+  }
+  $('#rmFinish').onclick = async () => {
+    if (!rm.listo) return;
+    detenerCamaraMapa();
+    const inst = rmContadas();
+    const grupos = new Map();
+    for (const it of inst) { const k = it.nombre || 'c:' + it.codigo; const g = grupos.get(k) || { nombre: it.nombre, codigo: it.codigo, cajas: [] }; g.cajas.push(it); grupos.set(k, g); }
+    const known = [...grupos.values()].filter((g) => g.nombre), unknown = [...grupos.values()].filter((g) => !g.nombre);
+    const per = Math.max(1, Math.round(parseNum($('#scanQty').value)) || 1);
+    const r = await ask({ title: `Se contaron ${inst.length} ${inst.length === 1 ? 'caja' : 'cajas'} en el mapa`,
+      html: `<p class="small muted">Cada caja se contó una vez según su lugar en el rack${per > 1 ? `, de <b>${per}</b> unidades (Unidades por escaneo)` : ''}. Las zonas grises del mapa no se revisaron: cuéntalas aparte si tienen productos.</p>
+        <ul class="foto-res">${known.map((g) => `<li><b>${esc(g.nombre)}</b><span>${g.cajas.length} ${g.cajas.length === 1 ? 'caja' : 'cajas'}</span></li>`).join('')}
+        ${unknown.map((g) => `<li class="otro"><span class="mono">${esc(g.codigo)}</span><span>${g.cajas.length} · no está en la lista (no se suma)</span></li>`).join('')}</ul>`,
+      buttons: [{ label: 'Volver al mapa', value: '' }, { label: 'Sumar al conteo', value: 'ok', cls: 'primary' }] });
+    if (r.value !== 'ok') return;
+    for (const g of known) for (const it of g.cajas) await processCode(it.codigo);
+    audit('Contó con mapa del rack', { detalle: known.map((g) => `${g.nombre}: ${g.cajas.length}`).join(' · ') + ` · ${rm.ubicados} de ${rm.cuadros} imágenes ubicadas` + (unknown.length ? ` · ${unknown.reduce((s, g) => s + g.cajas.length, 0)} códigos fuera de la lista` : '') });
+    flash(`${ic('check')}<span>Sumado desde el mapa: ${known.map((g) => `${esc(g.nombre)} +${g.cajas.length * per}`).join(' · ')}</span>`, 'ok');
+    cerrarMapa();
+  };
+
 
   // =========================================================
   // RESULTADOS

@@ -29,13 +29,16 @@ styles.css        Estilo "Ejecutivo/Marino", solo tema claro, Roboto
 desplegable.js    Reemplaza TODO <select> por un desplegable propio (con buscador si hay > 8 opciones)
 bitacora.js       Bitácora local (IndexedDB, cadena SHA-256) para el modo sin servidor
 vendor/zxing/     Lector de códigos ZXing-C++ (WASM). Escáner en app.js: startScanner() (cámara, lee la zona del recuadro cada 90 ms) y decodeImage() (también para "Leer desde foto")
+mapa.js           Motor del "Mapa del rack": ubica cada imagen de la cámara en la foto de lejos (ORB + flujo óptico + homografía, OpenCV.js) y cuenta cada caja una vez por su lugar
+mapa-worker.js    Hilo aparte donde corren OpenCV.js y mapa.js (OpenCV necesita eval; la página no lo permite)
+vendor/opencv/    OpenCV.js 4.12.0 (~11 MB, Apache 2.0), solo para el mapa del rack. Ver vendor/opencv/LEEME.md
 gs1.js            Lee GTIN, lote (10) y vencimiento (17) de códigos DataMatrix / GS1-128
 importar.js       Lee Word, PDF, fotos (OCR) y el reporte de inventario en PDF
 sw.js             Service worker (funciona sin internet). Subir CACHE ('revision-vN') en cada cambio de archivos estáticos
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js (Playwright), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js y navegador_mapa.js (Playwright), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -64,6 +67,7 @@ servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js (P
 6. **Vencimiento (lo audita la QF):** si el código trae vencimiento y faltan ≤ 90 días (`VENC_DIAS`), se guarda en `o.venc`. Al auxiliar no se le avisa ni se le muestran vencimientos (tampoco los recibe del servidor); la QF y el administrador los ven en el conteo, en el reporte y en el Excel.
 7. **Fechas:** dd-mm-aaaa, hora de `America/Santiago` (`fmtDate`, `hoy()`). Montos en CLP sin decimales (`fmtMoney`, `clp()` con signo adelante: -$ 1.000).
 8. **Navegación:** `show()` guarda cada pantalla en el historial (`pushState`) y en `sessionStorage` (`revision-vista`); `irA()` la reabre con el botón atrás o al recargar, revisando permisos.
+9. **Mapa del rack:** la foto de lejos es el mapa; al pasar la cámara, cada caja se registra en su lugar del mapa (misma clave y mismo lugar = la misma caja). Se cuenta cuando se vio en su lugar en 2 imágenes. Protecciones contra ubicar mal (que provocarían cajas de más): movimiento creíble entre imágenes, búsqueda guiada cerca de la posición prevista, parecido de imagen ≥ 0,8 con el mapa y control por códigos (otro producto ya registrado en ese lugar = ubicación mala, se descarta y se reinicia el seguimiento). Regla: ante la duda, contar de menos, nunca de más. `worker-src` de la CSP permite el hilo; el permiso de eval va solo en la cabecera de `mapa-worker.js` (`_headers`, `apache.conf`).
 
 ## Zonas peligrosas
 
@@ -80,6 +84,7 @@ bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de prueb
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
 BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (76 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
+# Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA
 python3 -m http.server 8765                           # modo sin servidor
 ```
 
