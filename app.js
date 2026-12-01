@@ -1957,25 +1957,78 @@
     }
     if (rm.corriendo) setTimeout(rmCiclo, 30);
   }
-  $('#rmFinish').onclick = async () => {
-    if (!rm.listo) return;
-    detenerCamaraMapa();
-    const inst = rmContadas();
+  // Confirma y suma al conteo las cajas contadas (mapa con foto o modo AR). Devuelve true si se sumaron.
+  async function sumarCajas(inst, { origen, detalleExtra = '' }) {
     const grupos = new Map();
     for (const it of inst) { const k = it.nombre || 'c:' + it.codigo; const g = grupos.get(k) || { nombre: it.nombre, codigo: it.codigo, cajas: [] }; g.cajas.push(it); grupos.set(k, g); }
     const known = [...grupos.values()].filter((g) => g.nombre), unknown = [...grupos.values()].filter((g) => !g.nombre);
     const per = Math.max(1, Math.round(parseNum($('#scanQty').value)) || 1);
-    const r = await ask({ title: `Se contaron ${inst.length} ${inst.length === 1 ? 'caja' : 'cajas'} en el mapa`,
-      html: `<p class="small muted">Cada caja se contó una vez según su lugar en el rack${per > 1 ? `, de <b>${per}</b> unidades (Unidades por escaneo)` : ''}. Las zonas grises del mapa no se revisaron: cuéntalas aparte si tienen productos.</p>
+    const r = await ask({ title: `Se contaron ${inst.length} ${inst.length === 1 ? 'caja' : 'cajas'} ${origen === 'ar' ? 'con el modo AR' : 'en el mapa'}`,
+      html: `<p class="small muted">Cada caja se contó una vez según su lugar en el rack${per > 1 ? `, de <b>${per}</b> unidades (Unidades por escaneo)` : ''}. Lo que no se pasó con la cámara no está contado: cuéntalo aparte si tiene productos.</p>
         <ul class="foto-res">${known.map((g) => `<li><b>${esc(g.nombre)}</b><span>${g.cajas.length} ${g.cajas.length === 1 ? 'caja' : 'cajas'}</span></li>`).join('')}
         ${unknown.map((g) => `<li class="otro"><span class="mono">${esc(g.codigo)}</span><span>${g.cajas.length} · no está en la lista (no se suma)</span></li>`).join('')}</ul>`,
-      buttons: [{ label: 'Volver al mapa', value: '' }, { label: 'Sumar al conteo', value: 'ok', cls: 'primary' }] });
-    if (r.value !== 'ok') return;
+      buttons: [{ label: 'Volver', value: '' }, { label: 'Sumar al conteo', value: 'ok', cls: 'primary' }] });
+    if (r.value !== 'ok') return false;
     for (const g of known) for (const it of g.cajas) await processCode(it.codigo);
-    audit('Contó con mapa del rack', { detalle: known.map((g) => `${g.nombre}: ${g.cajas.length}`).join(' · ') + ` · ${rm.ubicados} de ${rm.cuadros} imágenes ubicadas` + (unknown.length ? ` · ${unknown.reduce((s, g) => s + g.cajas.length, 0)} códigos fuera de la lista` : '') });
-    flash(`${ic('check')}<span>Sumado desde el mapa: ${known.map((g) => `${esc(g.nombre)} +${g.cajas.length * per}`).join(' · ')}</span>`, 'ok');
-    cerrarMapa();
+    audit(origen === 'ar' ? 'Contó con modo AR' : 'Contó con mapa del rack', { detalle: known.map((g) => `${g.nombre}: ${g.cajas.length}`).join(' · ') + detalleExtra + (unknown.length ? ` · ${unknown.reduce((s, g) => s + g.cajas.length, 0)} códigos fuera de la lista` : '') });
+    flash(`${ic('check')}<span>Sumado ${origen === 'ar' ? 'con el modo AR' : 'desde el mapa'}: ${known.map((g) => `${esc(g.nombre)} +${g.cajas.length * per}`).join(' · ')}</span>`, 'ok');
+    return true;
+  }
+  $('#rmFinish').onclick = async () => {
+    if (!rm.listo) return;
+    detenerCamaraMapa();
+    if (await sumarCajas(rmContadas(), { origen: 'mapa', detalleExtra: ` · ${rm.ubicados} de ${rm.cuadros} imágenes ubicadas` })) cerrarMapa();
   };
+
+  // ---------- Modo AR (beta): Android con ARCore (ver ar.js) ----------
+  const arEstado = { sesion: null, sumar: false };
+  // El botón solo aparece donde el navegador permite realidad aumentada.
+  if (window.RackAR) RackAR.soportado().then((si) => { $('#rmAR').hidden = !si; });
+  // Cajas del modo AR que ya cuentan; un código desconocido encima de una caja conocida es una mala lectura.
+  function arContadas(reg) {
+    const ok = reg.contadas(), conocidas = ok.filter((c) => c.nombre);
+    return ok.filter((c) => c.nombre || !conocidas.some((k) => Math.hypot(k.u - c.u, k.v - c.v) < Math.max(k.r, c.r)));
+  }
+  function arPintarLista(reg) {
+    const g = new Map();
+    for (const it of arContadas(reg)) { const k = it.nombre || 'Código ' + it.codigo; g.set(k, (g.get(k) || 0) + 1); }
+    $('#arList').innerHTML = [...g].map(([k, v]) => `<li class="${k.startsWith('Código ') ? 'otro' : ''}"><b>${esc(k)}</b><span>${v} ${v === 1 ? 'caja' : 'cajas'}</span></li>`).join('');
+  }
+  $('#rmAR').onclick = async () => {
+    detenerCamaraMapa();
+    await loadZXing();
+    $('#arOverlay').hidden = false; $('#arList').innerHTML = ''; $('#arStatus').textContent = 'Iniciando…';
+    arEstado.sumar = false;
+    try {
+      arEstado.sesion = await RackAR.iniciar({
+        overlay: $('#arOverlay'),
+        leer: async (img) => (await ZXingWASM.readBarcodes(img, { ...ZX_OPTS, formats: ['EAN13', 'EAN8', 'UPCA', 'UPCE', 'DataMatrix'], maxNumberOfSymbols: 30, tryRotate: false, tryInvert: false }))
+          .filter((r) => r.isValid && r.text && r.position).map((r) => ({ text: r.text, format: r.format, puntos: puntosDe(r) })),
+        aCodigo: (text) => { const { it, code } = itemForCode(text); return { clave: it ? it.id : 'c:' + code, nombre: it ? it.producto : null, codigo: text }; },
+        alEstado: (txt, tipo) => { const e = $('#arStatus'); e.textContent = txt; e.className = tipo || ''; },
+        alCambio: (reg, nuevas) => { arPintarLista(reg); if (nuevas && nuevas.length) beep(true); },
+        alTerminar: async (reg) => {
+          $('#arOverlay').hidden = true;
+          const sesion = arEstado.sesion; arEstado.sesion = null;
+          if (!sesion) return;
+          const inst = arContadas(reg);
+          if (arEstado.sumar && inst.length) { if (await sumarCajas(inst, { origen: 'ar' })) cerrarMapa(); }
+          else if (inst.length) audit('Salió del modo AR sin sumar', { detalle: `${inst.length} cajas no sumadas` });
+        },
+      });
+      audit('Abrió modo AR');
+    } catch (err) {
+      $('#arOverlay').hidden = true;
+      rmEstado('warn', 'No se pudo abrir el modo AR en esta tablet (' + (err && err.message ? err.message : 'sin soporte') + '). Usa el mapa con foto.');
+    }
+  };
+  $('#arFijar').onclick = () => {
+    if (!arEstado.sesion) return;
+    if (arEstado.sesion.fijarRack()) { $('#arFijar').textContent = 'Volver a fijar rack'; audit('Fijó el plano del rack (AR)'); }
+    else $('#arStatus').textContent = 'Todavía no se reconoce el rack: muévete despacio frente a él.';
+  };
+  $('#arFin').onclick = () => { if (arEstado.sesion) { arEstado.sumar = true; arEstado.sesion.terminar(); } };
+  $('#arSalir').onclick = () => { if (arEstado.sesion) { arEstado.sumar = false; arEstado.sesion.terminar(); } };
 
 
   // =========================================================

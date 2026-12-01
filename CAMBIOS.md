@@ -2,6 +2,16 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 01-12-2026 · Modo AR del mapa del rack (beta, Android)
+
+- Nuevo **Modo AR (beta)** dentro del Mapa del rack, solo en tablets Android con ARCore (Chrome). Idea de Bastian: como un visor VR que "escanea el sector".
+  - La tablet sigue su posición en el espacio (WebXR): no necesita la foto de lejos. Se toca **Fijar rack** y se pasa la tablet; cada caja queda ubicada en el rack en centímetros y lo revisado se pinta de verde sobre la imagen real.
+  - Corrige sola los desvíos de posición al volver a pasar por cajas ya contadas. Si la tablet avisa que perdió el seguimiento, deja de contar hasta reubicarse sobre algo ya contado (con al menos 2 productos distintos), para no duplicar.
+  - El botón solo aparece si la tablet lo soporta. Si la sesión falla, avisa y sugiere el mapa con foto. En iPad no existe.
+- Pruebas: matemática con cámara simulada (`ar_matematica.js`: 8 cajas idénticas, hasta 3 pasadas, deriva de hasta 6 cm y saltos de hasta 15 cm con aviso, siempre exacto) y la app completa con un **ARCore simulado** (`navegador_ar_simulado.js`: 15 de 16, ninguna de más).
+  - **Limitación:** si la posición salta más de ~2,5 cm sin que la tablet lo avise, podría duplicar cajas.
+  - **Pendiente:** probarlo en una tablet Android real con ARCore.
+
 ## 01-12-2026 · Mapa del rack (prototipo)
 
 - Nuevo botón **Mapa del rack** en el conteo: se saca una **foto de lejos** del rack completo (el mapa) y luego se **pasa la cámara de cerca**. Lo revisado se pinta de verde y cada caja se cuenta **una sola vez por su lugar**: dos cajas iguales en distinto lugar son dos cajas, y volver a pasar por una repisa no suma de nuevo. Al terminar, se confirma y se suma al conteo (bitácora: "Contó con mapa del rack").

@@ -551,3 +551,11 @@ table.log td:nth-child(6) { min-width: 180px; }
 .rm-status.ok { color: var(--ok); } .rm-status.warn { color: var(--warn); }
 .rm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 600px) { #rmVideo { width: 40%; } .rm-actions .btn { flex: 1; } }
+
+/* Modo AR: capa sobre la imagen de la cámara (WebXR dom-overlay) */
+.ar-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: calc(12px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); pointer-events: none; background: transparent; }
+.ar-overlay > * { pointer-events: auto; }
+.ar-top { display: grid; gap: 4px; background: rgba(20, 32, 46, 0.78); color: #fff; padding: 10px 14px; border-radius: 12px; }
+.ar-overlay .foto-res { max-height: 30vh; overflow: auto; margin: 0; }
+.ar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ar-actions .btn { flex: 1; }

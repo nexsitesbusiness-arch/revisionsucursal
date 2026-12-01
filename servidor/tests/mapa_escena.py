@@ -1,10 +1,10 @@
 # Genera un mini-rack FICTICIO para probar el "Mapa del rack" (no usa datos reales):
-#   python3 servidor/tests/mapa_escena.py CARPETA [semilla] [dificil]
+#   python3 servidor/tests/mapa_escena.py CARPETA [semilla] [dificil|normal] [ar]   ('ar': casi sin giro, para la prueba del modo AR)
 # Crea: mapa.jpg (foto de lejos), f000.jpg… (cuadros de un video pasando de cerca) y verdad.json (cuántas cajas hay).
 # Escena simulada: mini-rack de 2 repisas, 50 x 30 cm, a 9 px/mm (EAN ~3,5 px por barra en el video).
 import random, json, sys, math
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-OUT=sys.argv[1]; random.seed(int(sys.argv[2]) if len(sys.argv)>2 else 11); DIFICIL=len(sys.argv)>3
+OUT=sys.argv[1]; random.seed(int(sys.argv[2]) if len(sys.argv)>2 else 11); DIFICIL=len(sys.argv)>3 and sys.argv[3]=='dificil'; SIN_GIRO='ar' in sys.argv[3:]
 PX=9  # px por mm
 L=["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"]
 G=["0100111","0110011","0011011","0100001","0011101","0111001","0000101","0010001","0001001","0010111"]
@@ -75,8 +75,8 @@ for f in range(2):
     if f==0:  # bajar a la siguiente repisa
         for t in range(1,12): frames.append((xs[-1], cy-FH//2+int(t*150*PX/12)))
 for i,(x0,y0) in enumerate(frames):
-    fr=img.crop((x0,y0,x0+FW,y0+FH)).rotate(random.uniform(-2,2),fillcolor=(205,200,190))
+    fr=img.crop((x0,y0,x0+FW,y0+FH)).rotate(random.uniform(-0.3,0.3) if SIN_GIRO else random.uniform(-2,2),fillcolor=(205,200,190))
     fr=fr.filter(ImageFilter.GaussianBlur(0.5))
     fr.save(f'{OUT}/f{i:03d}.jpg',quality=85)
-json.dump({'truth':truth,'cajas':cajas,'frames':len(frames),'escala_mapa':2000/(W+600)},open(f'{OUT}/verdad.json','w'))
+json.dump({'truth':truth,'cajas':cajas,'frames':len(frames),'escala_mapa':2000/(W+600),'origenes':frames,'px_por_m':PX*1000,'alto_escena':H},open(f'{OUT}/verdad.json','w'))
 print('cajas',truth,'cuadros',len(frames))

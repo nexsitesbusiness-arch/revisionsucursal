@@ -31,6 +31,7 @@ bitacora.js       Bitácora local (IndexedDB, cadena SHA-256) para el modo sin s
 vendor/zxing/     Lector de códigos ZXing-C++ (WASM). Escáner en app.js: startScanner() (cámara, lee la zona del recuadro cada 90 ms) y decodeImage() (también para "Leer desde foto")
 mapa.js           Motor del "Mapa del rack": ubica cada imagen de la cámara en la foto de lejos (ORB + flujo óptico + homografía, OpenCV.js) y cuenta cada caja una vez por su lugar
 mapa-worker.js    Hilo aparte donde corren OpenCV.js y mapa.js (OpenCV necesita eval; la página no lo permite)
+ar.js             Modo AR (beta, WebXR immersive-ar + hit-test + camera-access, Android/ARCore): cajas ubicadas en el plano del rack en metros
 vendor/opencv/    OpenCV.js 4.12.0 (~11 MB, Apache 2.0), solo para el mapa del rack. Ver vendor/opencv/LEEME.md
 gs1.js            Lee GTIN, lote (10) y vencimiento (17) de códigos DataMatrix / GS1-128
 importar.js       Lee Word, PDF, fotos (OCR) y el reporte de inventario en PDF
@@ -38,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js y navegador_mapa.js (Playwright), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js (Playwright), ar_matematica.js (node), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -68,6 +69,7 @@ servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js y 
 7. **Fechas:** dd-mm-aaaa, hora de `America/Santiago` (`fmtDate`, `hoy()`). Montos en CLP sin decimales (`fmtMoney`, `clp()` con signo adelante: -$ 1.000).
 8. **Navegación:** `show()` guarda cada pantalla en el historial (`pushState`) y en `sessionStorage` (`revision-vista`); `irA()` la reabre con el botón atrás o al recargar, revisando permisos.
 9. **Mapa del rack:** la foto de lejos es el mapa; al pasar la cámara, cada caja se registra en su lugar del mapa (misma clave y mismo lugar = la misma caja). Se cuenta cuando se vio en su lugar en 2 imágenes. Protecciones contra ubicar mal (que provocarían cajas de más): movimiento creíble entre imágenes, búsqueda guiada cerca de la posición prevista, parecido de imagen ≥ 0,8 con el mapa y control por códigos (otro producto ya registrado en ese lugar = ubicación mala, se descarta y se reinicia el seguimiento). Regla: ante la duda, contar de menos, nunca de más. `worker-src` de la CSP permite el hilo; el permiso de eval va solo en la cabecera de `mapa-worker.js` (`_headers`, `apache.conf`).
+10. **Modo AR (beta):** `ar.js` ubica cada código en el plano del rack (rayo de cámara × plano fijado con hit-test). Misma regla de conteo (2 vistas en el mismo lugar). Corrige deriva con cajas ya contadas (búsqueda 3 cm) y, si WebXR avisa pérdida de seguimiento (`reset` o `emulatedPosition`), deja de contar hasta reubicarse con ≥ 3 cajas de ≥ 2 productos distintos. Sin aviso, un salto mayor a ~2,5 cm duplicaría: limitación conocida. Solo Android/ARCore; en iPad se usa el mapa con foto.
 
 ## Zonas peligrosas
 

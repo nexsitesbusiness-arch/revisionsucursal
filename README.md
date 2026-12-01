@@ -93,6 +93,19 @@ Requisitos y límites:
 
 Probado con racks simulados (`servidor/tests/mapa_escena.py`): 16 de 16 cajas, también con 8 cajas idénticas seguidas, mapa inclinado y pasando dos veces, sin ninguna caja de más. **Falta probarlo con racks y cámaras reales.**
 
+### Modo AR (beta, tablets Android)
+
+En tablets **Android con ARCore** (Chrome), dentro del Mapa del rack aparece **Modo AR (beta)**. Funciona como el seguimiento de un visor VR: la tablet sabe en todo momento dónde está, así que **no necesita la foto de lejos**.
+
+1. Apuntar al rack y tocar **Fijar rack** (la tablet reconoce el plano del rack).
+2. Pasar la tablet frente a las repisas: cada caja leída queda ubicada en el rack en centímetros. Sobre la imagen real se pinta en verde lo revisado y se marca cada caja contada.
+3. **Terminar y sumar**.
+
+- Si la tablet pierde el seguimiento (se tapa la cámara, poca luz), **deja de contar** y pide volver a pasar por una zona ya contada con productos distintos para reubicarse; así no se duplican cajas.
+- Corrige sola pequeños desvíos de posición al volver a pasar por cajas ya contadas.
+- En iPad no existe (Safari no tiene realidad aumentada web): allí se usa el mapa con foto.
+- **Beta:** probado solo con un ARCore simulado (`servidor/tests/navegador_ar_simulado.js`: 15 de 16, ninguna de más) y con la matemática (`ar_matematica.js`). **Falta probarlo en una tablet Android real.**
+
 ## Tiempo del conteo
 
 En el reporte, la QF ve cuánto se demoró el conteo y cómo se repartió el tiempo:

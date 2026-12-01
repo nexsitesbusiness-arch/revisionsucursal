@@ -345,6 +345,16 @@
               <input type="file" id="rmFoto" accept="image/*" capture="environment" hidden></label>
             <button class="btn primary" id="rmStart" disabled><svg class="ic"><use href="#i-scan"/></svg> Pasar la cámara</button>
             <button class="btn primary" id="rmFinish" disabled><svg class="ic"><use href="#i-check"/></svg> Terminar y sumar</button>
+            <button class="btn" id="rmAR" hidden title="Realidad aumentada: la tablet sigue su posición como un visor VR (Android con ARCore)"><svg class="ic"><use href="#i-scan"/></svg> Modo AR (beta)</button>
+          </div>
+          <div id="arOverlay" class="ar-overlay" hidden>
+            <div class="ar-top"><b>Modo AR (beta)</b><span id="arStatus" role="status" aria-live="polite">Iniciando…</span></div>
+            <ul class="foto-res" id="arList"></ul>
+            <div class="ar-actions">
+              <button class="btn" id="arFijar">Fijar rack</button>
+              <button class="btn primary" id="arFin">Terminar y sumar</button>
+              <button class="btn dark" id="arSalir">Salir sin sumar</button>
+            </div>
           </div>
           <ul class="foto-res" id="rmList"></ul>
         </div>
@@ -414,6 +424,7 @@
   <script src="desplegable.js"></script>
   <script src="bitacora.js"></script>
   <script src="gs1.js"></script>
+  <script src="ar.js"></script>
   <script src="importar.js"></script>
   <script src="app.js"></script>
 </body>
