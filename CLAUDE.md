@@ -39,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js (Playwright), ar_matematica.js (node), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js y simulacion_inventario.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones

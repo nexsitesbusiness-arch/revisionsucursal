@@ -2,6 +2,16 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 01-12-2026 · Simulación del proceso completo de inventario
+
+- Nueva prueba `servidor/tests/simulacion_inventario.js`: simula dos inventarios de punta a punta en la app real, con reloj simulado. Participan la QF (sube el PDF de SPOS, revisa y aprueba), el auxiliar (cuenta con pausas) y un "mundo" ficticio con ventas que siguen ocurriendo mientras se cuenta y pérdidas ocultas.
+  - El PDF de SPOS con datos ficticios lo genera `servidor/tests/spos_pdf.py`.
+  - Resultado: la QF encontró las 6 diferencias reales y corrigió el error de conteo; no hubo errores en la página.
+- **Corrección:** al contar con la cámara, el mapa del rack o el modo AR, sin tocar la pantalla, la app cerraba la sesión por inactividad a los 30 minutos, en medio del conteo. Ahora cada registro del conteo y la cámara abierta cuentan como actividad.
+- **Hallazgos para decidir (no se cambiaron):**
+  - Cuando el auxiliar cuenta a mano un producto con muchas cajas y después digita el total, pasan más de 5 minutos sin registros. El reporte lo muestra como pausa: en la simulación dio 54 min de pausa cuando las pausas reales fueron 27.
+  - Si se cuenta con la farmacia abierta, las ventas hechas durante el conteo aparecen como faltantes. En la simulación fueron 23 % del faltante, y la QF tuvo que explicarlas una por una.
+
 ## 01-12-2026 · Modo AR del mapa del rack (beta, Android)
 
 - Nuevo **Modo AR (beta)** dentro del Mapa del rack, solo en tablets Android con ARCore (Chrome). Idea de Bastian: como un visor VR que "escanea el sector".

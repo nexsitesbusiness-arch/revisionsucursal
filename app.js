@@ -1270,6 +1270,7 @@
   function markActivity() {
     if (!current || current.finishedAt) return;
     const now = Date.now();
+    lastActivity = now; // registrar algo (también con la cámara o la pistola) es actividad
     const t = current.tramos || (current.tramos = []);
     const last = t[t.length - 1];
     if (last && now - last.fin <= PAUSA_MIN * 60000) { last.fin = now; last.n = (last.n || 0) + 1; return; }
@@ -2778,6 +2779,8 @@
     if (lastActivity - actSaved > 30000) { actSaved = lastActivity; try { localStorage.setItem(ACT_KEY, String(lastActivity)); } catch (e) { /* sin almacenamiento */ } }
   }, { passive: true, capture: true }));
   setInterval(() => {
+    // Con la cámara abierta (escáner, mapa del rack o AR) se está contando aunque no se toque la pantalla.
+    if (scanner || rm.corriendo || arEstado.sesion) lastActivity = Date.now();
     if (me && Date.now() - lastActivity > IDLE_MS) {
       closeViewTimer();
       audit('Sesión cerrada por inactividad');
