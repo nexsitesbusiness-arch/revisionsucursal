@@ -301,8 +301,9 @@
     return d;
   }
   async function loadServerData() {
-    const [c, d] = await Promise.all([api('catalogo.php'), api('documentos.php')]);
+    const [c, d, a] = await Promise.all([api('catalogo.php'), api('documentos.php'), api('ajustes.php').catch(() => null)]);
     catalog = c.catalogo || { items: [] };
+    if (a && a.ajustes) setAjustes(a.ajustes, false);
     catIdx = null;
     db.orders = (d.documentos || []).map(normDoc);
   }
@@ -371,7 +372,7 @@
   // Registra una acción del usuario actual. Nunca incluye contraseñas.
   // Con servidor, estas acciones las registra el propio servidor (no se duplican).
   const SERVER_LOGGED = new Set(['Inicio de sesión', 'Cierre de sesión', 'Inicio de sesión fallido', 'Inicio de sesión bloqueado', 'Configuró la app y creó el administrador',
-    'Creó usuario', 'Editó usuario', 'Eliminó usuario', 'Cambió su contraseña', 'Cambió la contraseña de otro usuario', 'Vio la bitácora', 'Sesión cerrada por inactividad']);
+    'Creó usuario', 'Editó usuario', 'Eliminó usuario', 'Cambió su contraseña', 'Cambió la contraseña de otro usuario', 'Vio la bitácora', 'Sesión cerrada por inactividad', 'Cambió los ajustes']);
   const QUEUE_KEY = 'revision-bitacora-cola';
   let auditQueue = (() => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY)) || []; } catch (e) { return []; } })();
   let flushTimer = null;
@@ -1264,18 +1265,36 @@
   }
 
   // ---------- Tramos de conteo y pausas ----------
-  // Cada registro extiende el tramo actual. Si pasan más de PAUSA_MIN minutos sin registrar nada,
-  // lo siguiente abre un tramo nuevo: la diferencia entre tramos es una pausa.
-  const PAUSA_MIN = 5;
+  // Ajuste del administrador "pausaMin" (1 a 30, por defecto 5): hasta esos minutos sin registrar nada se considera
+  // que se está contando (por ejemplo, contando a mano antes de digitar el total). Si pasan más, solo esos primeros
+  // minutos cuentan como trabajo; el resto es pausa. Ej. con 3: 2 min sin registrar = contando; 10 min = 3 contando + 7 de pausa.
+  // Cada tramo nuevo guarda el ajuste con que se midió (pausaMin), para que el reporte no cambie si después se modifica.
+  const AJUSTES_KEY = 'revision-ajustes';
+  const AJUSTES_DEF = { pausaMin: 5 };
+  let ajustes = Object.assign({}, AJUSTES_DEF, loadJSON(AJUSTES_KEY, {}));
+  function setAjustes(a, guardarLocal = true) {
+    const p = Math.round(+a.pausaMin);
+    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin };
+    if (guardarLocal || SERVER) { try { localStorage.setItem(AJUSTES_KEY, JSON.stringify(ajustes)); } catch (e) { /* sin almacenamiento */ } }
+  }
+  const pausaMs = () => ajustes.pausaMin * 60000;
   function markActivity() {
     if (!current || current.finishedAt) return;
     const now = Date.now();
     lastActivity = now; // registrar algo (también con la cámara o la pistola) es actividad
     const t = current.tramos || (current.tramos = []);
     const last = t[t.length - 1];
-    if (last && now - last.fin <= PAUSA_MIN * 60000) { last.fin = now; last.n = (last.n || 0) + 1; return; }
-    if (last) audit('Retomó el conteo tras una pausa', { detalle: `pausa de ${fmtDur(now - last.fin)} · tramo ${t.length + 1}` });
-    t.push({ ini: now, fin: now, n: 1, por: me ? me.nombre : '' });
+    const L = pausaMs();
+    if (last && now - last.fin <= L) { last.fin = now; last.n = (last.n || 0) + 1; return; }
+    // Tras una pausa, los últimos L minutos antes de este registro se consideran contando este producto.
+    const ini = last ? now - L : now;
+    if (last) audit('Retomó el conteo tras una pausa', { detalle: `pausa de ${fmtDur(ini - last.fin)} · tramo ${t.length + 1}` });
+    t.push({ ini, fin: now, n: 1, por: me ? me.nombre : '', pausaMin: ajustes.pausaMin });
+  }
+  // Regla con que se midió un conteo (los conteos antiguos no guardaban el ajuste: eran 5 min, sin tiempo de gracia).
+  function reglaPausa(o) {
+    const conAjuste = (o.tramos || []).find((x) => x && x.pausaMin);
+    return conAjuste ? { min: conAjuste.pausaMin, gracia: true } : { min: 5, gracia: false };
   }
   function tiempoConteo(o) {
     const t = (o.tramos || []).filter((x) => x && x.ini);
@@ -1283,8 +1302,8 @@
     const ini = t[0].ini, fin = Math.max(t[t.length - 1].fin, o.finishedAt || 0);
     const activo = t.reduce((s, x) => s + (x.fin - x.ini), 0);
     const pausas = t.slice(1).map((x, i) => x.ini - t[i].fin);
-    // Tiempo sin registrar entre el último registro y el cierre (si supera la pausa mínima).
-    const cola = fin - t[t.length - 1].fin > PAUSA_MIN * 60000 ? fin - t[t.length - 1].fin : 0;
+    // Tiempo sin registrar entre el último registro y el cierre que quedó como pausa (al cerrar se descuenta la gracia).
+    const cola = Math.max(0, fin - t[t.length - 1].fin);
     return { ini, fin, total: fin - ini, activo, pausas, cola, tramos: t };
   }
 
@@ -2048,7 +2067,8 @@
       if (r.value !== 'ok') return;
       const ahora = Date.now();
       const ult = (current.tramos || [])[(current.tramos || []).length - 1];
-      if (ult && ahora - ult.fin <= PAUSA_MIN * 60000) ult.fin = ahora;
+      // Hasta "pausaMin" sin registrar antes de cerrar = revisando y cerrando; si pasó más, solo esos minutos son trabajo.
+      if (ult) ult.fin = Math.min(ahora, ult.fin + pausaMs());
       current.finishedAt = ahora;
       // "Contó" es quien registró el conteo (último tramo); si lo cierra la QF, queda aparte como quien cerró.
       current.contadoPor = (ult && ult.por) || (r.fields.por || '').trim();
@@ -2236,7 +2256,7 @@
     const pctActivo = tc.total > 0 ? Math.round((tc.activo / tc.total) * 100) : 100;
     return `<div class="card pad tiempo">
       <div class="tiempo-head"><h3 class="card-title">${ic('clock')} Tiempo del conteo</h3>
-        <span class="muted small">Es pausa cuando pasan más de ${PAUSA_MIN} min sin registrar nada.</span></div>
+        <span class="muted small">${((rg) => rg.gracia ? `Hasta ${rg.min} min sin registrar se considera contando; desde ahí, pausa.` : `Es pausa cuando pasan más de ${rg.min} min sin registrar nada.`)(reglaPausa(o))}</span></div>
       <div class="tiempo-kpis">
         <div><span>Horario</span><b>${hhmm(tc.ini)}–${hhmm(tc.fin)}</b><small>${fmtDate(tc.ini).slice(0, 10)}</small></div>
         <div><span>Tiempo total</span><b>${fmtDur(tc.total)}</b><small>de principio a fin</small></div>
@@ -2573,7 +2593,7 @@
       ...((pr) => [[current.tipo === 'inventario' ? 'PDF cargado' : 'Pedido cargado', pr.h.cargado ? fmtDate(pr.h.cargado) : ''], ['Espera antes de contar', pr.espera !== null ? fmtDur(pr.espera) : ''],
         ['Inicio revisión QF', pr.h.revision ? fmtDate(pr.h.revision) : ''], ['Espera de revisión', pr.esperaRev !== null ? fmtDur(pr.esperaRev) : ''],
         ['Revisión de la QF', pr.revision !== null ? fmtDur(pr.revision) : ''], ['Tiempo total del proceso', pr.total !== null ? fmtDur(pr.total) : '']])(tiemposProceso(current)),
-      ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.length + (tc.cola ? 1 : 0)], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0) + tc.cola)]] : [])(tiempoConteo(current)),
+      ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.length + (tc.cola ? 1 : 0)], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0) + tc.cola)], ['Regla de pausa', ((rg) => rg.gracia ? `más de ${rg.min} min sin registrar (los primeros ${rg.min} min cuentan como contando)` : `más de ${rg.min} min sin registrar`)(reglaPausa(current))]] : [])(tiempoConteo(current)),
       ['Veces reabierto', current.reopened || 0], ['Aprobado por', current.verifiedBy || ''], ['Aprobado el', current.verifiedAt ? fmtDate(current.verifiedAt) : '']];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), 'Resumen');
     const tc = tiempoConteo(current);
@@ -2811,7 +2831,7 @@
   $('#btnUser').onclick = async () => {
     if (!me) return;
     const opts = [
-      ...(isAdmin() ? [['users', 'users', 'Usuarios'], ['catalog', 'list', 'Maestro de productos']] : []),
+      ...(isAdmin() ? [['users', 'users', 'Usuarios'], ['catalog', 'list', 'Maestro de productos'], ['ajustes', 'settings', 'Ajustes del conteo']] : []),
       ...(isStaff() ? [['log', 'history', 'Bitácora']] : []),
       ...(isAdmin() && !SERVER ? [['export', 'download', 'Exportar configuración'], ['import', 'upload', 'Importar configuración']] : []),
       ['pass', 'lock', 'Cambiar mi contraseña'], ['privacy', 'shield', 'Privacidad y mis datos'], ['logout', 'logout', 'Cerrar sesión'],
@@ -2830,10 +2850,36 @@
     else if (r.value === 'log') renderLog();
     else if (r.value === 'privacy') showPrivacy();
     else if (r.value === 'catalog') renderCatalog();
+    else if (r.value === 'ajustes') editAjustes();
     else if (r.value === 'export') exportConfig();
     else if (r.value === 'import') pickFile('.json', (f) => importConfig(f));
     else if (r.value === 'pass') changePassword(me);
   };
+
+  async function editAjustes() {
+    let err = '';
+    for (;;) {
+      const r = await ask({ title: 'Ajustes del conteo',
+        html: `<label>Minutos sin registrar para considerar pausa
+            <input name="pausaMin" type="number" inputmode="numeric" min="1" max="30" step="1" value="${ajustes.pausaMin}" required></label>
+          <p class="small muted">Mientras el auxiliar no pase este tiempo sin registrar nada, se considera que está contando (por ejemplo, contando cajas a mano antes de digitar el total).
+          Si pasa más tiempo, solo estos minutos se cuentan como trabajo y el resto queda como pausa en el reporte de la QF.</p>
+          <p class="small muted">Ejemplo con 3: si pasan 2 min, está contando; si pasan 10 min, son 3 min contando y 7 de pausa.</p>
+          <p class="small muted">Se aplica a los conteos desde ahora; los registrados antes mantienen la regla con que se midieron.</p>
+          ${err ? `<p class="login-error" role="alert">${esc(err)}</p>` : ''}`,
+        buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
+      if (r.value !== 'ok') return;
+      const p = Number(r.fields.pausaMin);
+      if (!Number.isInteger(p) || p < 1 || p > 30) { err = 'Escribe un número entero de minutos entre 1 y 30.'; continue; }
+      const antes = ajustes.pausaMin;
+      if (SERVER) {
+        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p } } }); setAjustes(res.ajustes); }
+        catch (e) { err = e.message; continue; }
+      } else setAjustes({ pausaMin: p });
+      if (p !== antes) audit('Cambió los ajustes', { doc: null, detalle: `pausa desde ${antes} → ${p} min` });
+      return flash(`Guardado: pausa desde ${p} min sin registrar.`);
+    }
+  }
 
   function pickFile(accept, cb) {
     const inp = document.createElement('input');
@@ -2963,7 +3009,7 @@
 
   // ---------- Exportar / importar configuración (usuarios + maestro) ----------
   function exportConfig() {
-    const data = { tipo: 'revision-config', v: 1, exportado: Date.now(), usuarios: users, catalogo: catalog };
+    const data = { tipo: 'revision-config', v: 1, exportado: Date.now(), usuarios: users, catalogo: catalog, ajustes };
     download(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'configuracion-revision.json');
     audit('Exportó configuración', { detalle: `${users.length} usuarios · ${(catalog.items || []).length} productos` });
   }
@@ -2978,6 +3024,7 @@
     }
     saveUsers();
     if (d.catalogo && Array.isArray(d.catalogo.items) && d.catalogo.items.length) setCatalog(d.catalogo);
+    if (d.ajustes && d.ajustes.pausaMin) setAjustes(d.ajustes);
     await info('Configuración importada', `${d.usuarios.length} usuarios${d.catalogo && d.catalogo.items ? ' y ' + d.catalogo.items.length + ' productos del maestro' : ''}. ${me ? '' : 'Ahora inicia sesión.'}`);
     audit('Importó configuración', { detalle: `${d.usuarios.length} usuarios` });
     if (me) renderHome(); else showLogin();

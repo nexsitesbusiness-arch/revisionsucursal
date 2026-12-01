@@ -27,6 +27,14 @@ check "Login auxiliar otra sucursal" "$(call ana POST login.php '{"usuario":"ana
 check "Login QF" "$(call qf POST login.php '{"usuario":"carla","clave":"Revisa2026"}')" 200
 check "Auxiliar no puede administrar usuarios" "$(call aux GET usuarios.php)" 403
 check "Auxiliar no puede crear usuarios" "$(call aux POST usuarios.php '{"nombre":"Hack","usuario":"hack","rol":"admin","clave":"Hackeo2026"}')" 403
+check "Auxiliar lee los ajustes" "$(call aux GET ajustes.php)" 200
+check "Ajuste por defecto: pausa desde 5 min" "$(grep -c '"pausaMin":5' "$T/out")" 1
+check "Auxiliar no puede cambiar los ajustes" "$(call aux PUT ajustes.php '{"ajustes":{"pausaMin":30}}')" 403
+check "QF no puede cambiar los ajustes" "$(call qf PUT ajustes.php '{"ajustes":{"pausaMin":30}}')" 403
+check "Ajuste fuera de rango rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":0}}')" 400
+check "Ajuste no entero rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":2.5}}')" 400
+check "Admin cambia la pausa a 3 min" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3}}')" 200
+check "QF ve el ajuste nuevo" "$(call qf GET ajustes.php >/dev/null; grep -c '"pausaMin":3' "$T/out")" 1
 echo "Documento:"
 DOC='{"documento":{"id":"doc000001","tipo":"inventario","nombre":"Inventario CL0099","sucursal":"CL0099 CENTRO","items":[{"id":"i1","sku":"100990","codigo":"7800038041210","producto":"CEFALMIN COMPRIMIDOS X20","cantidad":59,"precio":1000,"vencimiento":"2027-01-31"},{"id":"i2","sku":"100871","codigo":"7801234500037","producto":"ATORVASTATINA 20 MG","cantidad":17,"precio":2000}],"counts":{},"extras":[],"evid":{},"log":[]}}'
 check "Auxiliar no puede crear documentos" "$(call aux POST documentos.php "$DOC")" 403

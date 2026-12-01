@@ -39,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js y simulacion_inventario.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (84 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js y simulacion_inventario.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -61,7 +61,7 @@ servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js, n
 3a. **Reabrir** borra aprobación, `obsCierre`, `revisionIni` y revisiones (app y servidor). La QF reabre mientras no esté aprobado; el admin, siempre.
 3b. **Sucursal (con servidor):** QF y auxiliar deben tenerla; todo documento también. `same_branch()` devuelve falso si falta: sin sucursal no se ve nada (salvo el admin).
 4. **Revisión aleatoria:** el QF elige el estrato (caros, medios o baratos) y N productos; el azar usa `crypto.getRandomValues`.
-5. **Tiempo del conteo (tramos y pausas):** cada registro del conteo extiende el tramo actual (`o.tramos = [{ini, fin, n, por}]`, ver `markActivity()`); si pasan más de `PAUSA_MIN` (5) minutos sin registrar, lo siguiente abre un tramo nuevo y la diferencia es una pausa. El reporte del QF muestra inicio, fin, tiempo total, tiempo contando, pausas y cada tramo; también va al Excel (hoja "Tiempo del conteo") y a la bitácora ("Retomó el conteo tras una pausa").
+5. **Tiempo del conteo (tramos y pausas):** cada registro del conteo extiende el tramo actual (`o.tramos = [{ini, fin, n, por, pausaMin}]`, ver `markActivity()`). El administrador fija en **Ajustes del conteo** los minutos sin registrar para considerar pausa (`pausaMin`, 1 a 30, por defecto 5; `api/ajustes.php`, clave `ajustes` de `configuracion`; sin servidor, `localStorage` `revision-ajustes`). Hasta ese tiempo se considera que se está contando; si pasa más, solo esos primeros minutos son trabajo y el resto es pausa (ej. con 3: 10 min = 3 contando + 7 de pausa). Cada tramo guarda el ajuste con que se midió; los conteos antiguos (sin `pausaMin`) se leen con la regla anterior (5 min, sin gracia), ver `reglaPausa()`. El reporte del QF muestra inicio, fin, tiempo total, tiempo contando, pausas y cada tramo; también va al Excel (hoja "Tiempo del conteo") y a la bitácora ("Retomó el conteo tras una pausa").
 5a. **Tiempos del proceso:** el reporte muestra los hitos carga (`creado`) → inicio del conteo (primer tramo) → fin (`finishedAt`, lo pone el servidor) → inicio de la revisión (`revisionIni`, la primera vez que la QF abre el reporte; solo QF/admin pueden guardarlo) → aprobación (`verifiedAt`), con las esperas y duraciones entre cada uno y el total. Si un reloj está mal y una duración da negativa, se muestra "—".
 5c. **Cierre:** al aprobar, la QF escribe una **observación general** obligatoria (`obsCierre`, máx. 1000 caracteres; el servidor la recorta y solo la acepta de QF/admin). El reporte muestra inicio del documento (inicio del conteo), término (aprobación), quién cerró y la observación; también va al Excel y a la bitácora.
 5b. **Tiempo por producto:** se mide cuánto tiempo estuvo abierta la revisión de cada producto (`seg`) y queda en la bitácora.
@@ -84,7 +84,7 @@ servidor/tests/   smoke_api.sh (76 pruebas de la API), navegador_auditoria.js, n
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (76 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (84 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA
 python3 -m http.server 8765                           # modo sin servidor

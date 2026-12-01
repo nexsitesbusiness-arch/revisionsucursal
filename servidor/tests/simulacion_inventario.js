@@ -64,6 +64,13 @@ const RONDAS = [
   await p.click('#btnUser'); await p.click('#dlgBody button[value=catalog]');
   await p.setInputFiles('#fileCatalog', E + '/maestro-ejemplo.xlsx'); await p.waitForSelector('#catalogStatus.ok');
   anota(ahora, 'Admin', 'Crea usuarios (QF Carla, auxiliar Pedro) y carga el maestro con costos');
+  if (process.env.PAUSA) { // Ajustes del conteo: minutos sin registrar para considerar pausa
+    await p.click('#btnUser'); await p.click('#dlgBody button[value=ajustes]');
+    await p.fill('#dlgBody [name=pausaMin]', '0'); await p.click('#dlgActions .primary');
+    await p.waitForTimeout(200); if (!(await p.$('#dlg[open] [name=pausaMin]'))) throw new Error('Aceptó 0 minutos de pausa'); // 0 no es válido
+    await p.fill('#dlgBody [name=pausaMin]', process.env.PAUSA); await p.click('#dlgActions .primary'); await p.waitForTimeout(300);
+    anota(ahora, 'Admin', `Ajusta: pausa desde ${process.env.PAUSA} min sin registrar`);
+  }
   await salir();
 
   const mundo = {}; // stock físico por producto

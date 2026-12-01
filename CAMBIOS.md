@@ -2,6 +2,16 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 01-12-2026 · Ajuste: desde cuántos minutos es pausa
+
+- Nuevo **Ajustes del conteo** en el menú del administrador: se elige cuántos minutos sin registrar nada se consideran pausa (de 1 a 30, por defecto 5). Lo pidió Bastian.
+  - Hasta ese tiempo, el auxiliar está contando (por ejemplo, contando cajas a mano antes de digitar el total). Si pasa más, solo esos minutos cuentan como trabajo y el resto queda como pausa. Ejemplo con 3: 2 min sin registrar = contando; 10 min = 3 contando y 7 de pausa.
+  - Antes, toda la espera contaba como pausa. En la simulación del inventario, el reporte mostraba 54 min de pausa cuando las reales eran 27. Ahora, con 5 min, muestra 29.
+  - Cada conteo guarda la regla con que se midió: cambiar el ajuste no altera los reportes ya hechos. Los conteos anteriores se siguen leyendo con la regla antigua.
+  - Con servidor, lo guarda `api/ajustes.php`: todos lo leen y solo el administrador lo cambia, con registro en la bitácora ("Cambió los ajustes"). Sin servidor, queda en cada tablet y viaja en "Exportar configuración".
+  - El reporte y el Excel muestran la regla usada.
+- Pruebas: 8 nuevas de la API (84 de 84). La simulación acepta `PAUSA=3` para probar con otro ajuste.
+
 ## 01-12-2026 · Simulación del proceso completo de inventario
 
 - Nueva prueba `servidor/tests/simulacion_inventario.js`: simula dos inventarios de punta a punta en la app real, con reloj simulado. Participan la QF (sube el PDF de SPOS, revisa y aprueba), el auxiliar (cuenta con pausas) y un "mundo" ficticio con ventas que siguen ocurriendo mientras se cuenta y pérdidas ocultas.
