@@ -12,6 +12,7 @@ const NOMBRE = { CEF: 'CEFALMIN', NAP: 'NAPROXENO', ATO: 'ATORVASTATINA', LOS: '
   const v = JSON.parse(fs.readFileSync(D + '/verdad.json', 'utf8'));
   const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.route('**/__ar/*', (r) => r.fulfill({ path: path.join(D, path.basename(new URL(r.request().url()).pathname)), contentType: 'image/jpeg' }));
+  await ctx.addInitScript(() => { if (!localStorage.getItem('revision-ajustes')) localStorage.setItem('revision-ajustes', JSON.stringify({ pausaMin: 5, usoMapa: 'contar' })); }); // este test prueba "Guía y cuenta"
   await ctx.addInitScript((info) => {
     const FW = 1280, FH = 720, Z = 0.22, PXM = info.px_por_m, HS = info.alto_escena;
     const P = [Z / (FW / 2 / PXM), 0, 0, 0, 0, Z / (FH / 2 / PXM), 0, 0, 0, 0, -1.01, -1, 0, 0, -0.1005, 0];

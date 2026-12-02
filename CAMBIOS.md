@@ -2,6 +2,19 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 02-12-2026 · Mapa del rack: "Solo guía" o "Guía y cuenta"
+
+- Nuevo ajuste del administrador en **Ajustes del conteo**: uso del mapa del rack (foto o modo AR). Lo pidió Bastian: el mapa no es para contar como tal.
+  - **Solo guía** (por defecto): la cámara arma el mapa y pinta de verde lo ya revisado; lo que falta queda en gris, para no pasar de nuevo. No suma nada. El botón dice "Terminar", no se muestran cantidades y la bitácora registra "Usó el mapa del rack como guía".
+  - **Guía y cuenta**: como antes, además cuenta las cajas con el código a la vista y las suma al terminar.
+  - Con servidor, `api/ajustes.php` guarda `usoMapa`. Todos lo leen, solo el administrador lo cambia, y queda en la bitácora.
+- **Corrección:** la pistola Bluetooth solo funcionaba con el cursor en el buscador. Después de tocar el mapa o un botón, las lecturas se perdían. Ahora, en la pantalla de conteo, se reconoce aunque el cursor esté en otro lado (6 o más dígitos + Enter).
+- **Corrección:** si la pistola leía muy seguido, la segunda lectura se descartaba mientras se procesaba la primera. Ahora quedan en fila.
+- Pruebas:
+  - API: 4 nuevas (88 de 88).
+  - `navegador_mapa.js` con `MODO=guia`: marca lo revisado, no suma y la pistola cuenta con el mapa abierto.
+  - Las pruebas de "Guía y cuenta" (mapa y AR simulado) fijan ese ajuste.
+
 ## 01-12-2026 · Ajuste: desde cuántos minutos es pausa
 
 - Nuevo **Ajustes del conteo** en el menú del administrador: se elige cuántos minutos sin registrar nada se consideran pausa (de 1 a 30, por defecto 5). Lo pidió Bastian.

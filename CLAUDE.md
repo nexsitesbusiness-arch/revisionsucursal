@@ -39,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (84 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js y simulacion_inventario.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (88 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js y simulacion_inventario.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -67,8 +67,9 @@ servidor/tests/   smoke_api.sh (84 pruebas de la API), navegador_auditoria.js, n
 5b. **Tiempo por producto:** se mide cuánto tiempo estuvo abierta la revisión de cada producto (`seg`) y queda en la bitácora.
 6. **Vencimiento (lo audita la QF):** si el código trae vencimiento y faltan ≤ 90 días (`VENC_DIAS`), se guarda en `o.venc`. Al auxiliar no se le avisa ni se le muestran vencimientos (tampoco los recibe del servidor); la QF y el administrador los ven en el conteo, en el reporte y en el Excel.
 7. **Fechas:** dd-mm-aaaa, hora de `America/Santiago` (`fmtDate`, `hoy()`). Montos en CLP sin decimales (`fmtMoney`, `clp()` con signo adelante: -$ 1.000).
+7a. **Pistola Bluetooth/USB:** escribe como teclado. Se lee en el buscador o, si el cursor está en otro lado de la pantalla de conteo (por ejemplo, en el mapa), con un lector global (6 o más dígitos + Enter). Las lecturas que llegan mientras se procesa otra quedan en fila (`colaCodigos`), no se pierden.
 8. **Navegación:** `show()` guarda cada pantalla en el historial (`pushState`) y en `sessionStorage` (`revision-vista`); `irA()` la reabre con el botón atrás o al recargar, revisando permisos.
-9. **Mapa del rack:** la foto de lejos es el mapa; al pasar la cámara, cada caja se registra en su lugar del mapa (misma clave y mismo lugar = la misma caja). Se cuenta cuando se vio en su lugar en 2 imágenes. Protecciones contra ubicar mal (que provocarían cajas de más): movimiento creíble entre imágenes, búsqueda guiada cerca de la posición prevista, parecido de imagen ≥ 0,8 con el mapa y control por códigos (otro producto ya registrado en ese lugar = ubicación mala, se descarta y se reinicia el seguimiento). Regla: ante la duda, contar de menos, nunca de más. `worker-src` de la CSP permite el hilo; el permiso de eval va solo en la cabecera de `mapa-worker.js` (`_headers`, `apache.conf`).
+9. **Mapa del rack:** el administrador elige en **Ajustes del conteo** su uso (`ajustes.usoMapa`): **Solo guía** (`guia`, por defecto: marca en verde lo ya revisado para no pasar de nuevo y no suma nada; se cuenta con la pistola o el escáner) o **Guía y cuenta** (`contar`: además suma las cajas al terminar). Lo mismo aplica al modo AR. La foto de lejos es el mapa; al pasar la cámara, cada caja se registra en su lugar del mapa (misma clave y mismo lugar = la misma caja). Se cuenta cuando se vio en su lugar en 2 imágenes. Protecciones contra ubicar mal (que provocarían cajas de más): movimiento creíble entre imágenes, búsqueda guiada cerca de la posición prevista, parecido de imagen ≥ 0,8 con el mapa y control por códigos (otro producto ya registrado en ese lugar = ubicación mala, se descarta y se reinicia el seguimiento). Regla: ante la duda, contar de menos, nunca de más. `worker-src` de la CSP permite el hilo; el permiso de eval va solo en la cabecera de `mapa-worker.js` (`_headers`, `apache.conf`).
 10. **Modo AR (beta):** `ar.js` ubica cada código en el plano del rack (rayo de cámara × plano fijado con hit-test). Misma regla de conteo (2 vistas en el mismo lugar). Corrige deriva con cajas ya contadas (búsqueda 3 cm) y, si WebXR avisa pérdida de seguimiento (`reset` o `emulatedPosition`), deja de contar hasta reubicarse con ≥ 3 cajas de ≥ 2 productos distintos. Sin aviso, un salto mayor a ~2,5 cm duplicaría: limitación conocida. Solo Android/ARCore; en iPad se usa el mapa con foto.
 
 ## Zonas peligrosas
@@ -84,7 +85,7 @@ servidor/tests/   smoke_api.sh (84 pruebas de la API), navegador_auditoria.js, n
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (84 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (88 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA
 python3 -m http.server 8765                           # modo sin servidor

@@ -35,6 +35,10 @@ check "Ajuste fuera de rango rechazado" "$(call admin PUT ajustes.php '{"ajustes
 check "Ajuste no entero rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":2.5}}')" 400
 check "Admin cambia la pausa a 3 min" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3}}')" 200
 check "QF ve el ajuste nuevo" "$(call qf GET ajustes.php >/dev/null; grep -c '"pausaMin":3' "$T/out")" 1
+check "Por defecto el mapa del rack es solo guía" "$(call qf GET ajustes.php >/dev/null; grep -c '"usoMapa":"guia"' "$T/out")" 1
+check "Uso del mapa inválido rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"todo"}}')" 400
+check "Admin deja el mapa en guía y cuenta" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"contar"}}')" 200
+check "El auxiliar recibe el uso del mapa" "$(call aux GET ajustes.php >/dev/null; grep -c '"usoMapa":"contar"' "$T/out")" 1
 echo "Documento:"
 DOC='{"documento":{"id":"doc000001","tipo":"inventario","nombre":"Inventario CL0099","sucursal":"CL0099 CENTRO","items":[{"id":"i1","sku":"100990","codigo":"7800038041210","producto":"CEFALMIN COMPRIMIDOS X20","cantidad":59,"precio":1000,"vencimiento":"2027-01-31"},{"id":"i2","sku":"100871","codigo":"7801234500037","producto":"ATORVASTATINA 20 MG","cantidad":17,"precio":2000}],"counts":{},"extras":[],"evid":{},"log":[]}}'
 check "Auxiliar no puede crear documentos" "$(call aux POST documentos.php "$DOC")" 403

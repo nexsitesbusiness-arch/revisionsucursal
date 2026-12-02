@@ -303,7 +303,7 @@
   async function loadServerData() {
     const [c, d, a] = await Promise.all([api('catalogo.php'), api('documentos.php'), api('ajustes.php').catch(() => null)]);
     catalog = c.catalogo || { items: [] };
-    if (a && a.ajustes) setAjustes(a.ajustes, false);
+    if (a && a.ajustes) { setAjustes(a.ajustes, false); aplicarUsoMapa(); }
     catIdx = null;
     db.orders = (d.documentos || []).map(normDoc);
   }
@@ -1270,11 +1270,13 @@
   // minutos cuentan como trabajo; el resto es pausa. Ej. con 3: 2 min sin registrar = contando; 10 min = 3 contando + 7 de pausa.
   // Cada tramo nuevo guarda el ajuste con que se midió (pausaMin), para que el reporte no cambie si después se modifica.
   const AJUSTES_KEY = 'revision-ajustes';
-  const AJUSTES_DEF = { pausaMin: 5 };
+  // usoMapa: 'guia' = el mapa del rack (foto o AR) solo marca lo ya revisado para no pasar de nuevo; el conteo se hace con la pistola o el escáner.
+  //          'contar' = además cuenta las cajas que ve y las suma al conteo al terminar.
+  const AJUSTES_DEF = { pausaMin: 5, usoMapa: 'guia' };
   let ajustes = Object.assign({}, AJUSTES_DEF, loadJSON(AJUSTES_KEY, {}));
   function setAjustes(a, guardarLocal = true) {
     const p = Math.round(+a.pausaMin);
-    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin };
+    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin, usoMapa: a.usoMapa === 'contar' ? 'contar' : 'guia' };
     if (guardarLocal || SERVER) { try { localStorage.setItem(AJUSTES_KEY, JSON.stringify(ajustes)); } catch (e) { /* sin almacenamiento */ } }
   }
   const pausaMs = () => ajustes.pausaMin * 60000;
@@ -1463,11 +1465,14 @@
 
   // ---------- Procesar un código escaneado o tipeado ----------
   let busy = false;
-  async function handleCode(raw) {
-    if (busy) return;
+  // Las lecturas de la pistola que llegan mientras se procesa otra quedan en fila (no se pierden); las de la cámara se descartan
+  // porque la cámara vuelve a leer sola.
+  const colaCodigos = [];
+  async function handleCode(raw, { enCola = false } = {}) {
+    if (busy) { if (enCola) colaCodigos.push(raw); return; }
     busy = true;
     pauseScanner(true);
-    try { await processCode(raw); }
+    try { await processCode(raw); while (colaCodigos.length) await processCode(colaCodigos.shift()); }
     finally { busy = false; pauseScanner(false); }
   }
 
@@ -1580,6 +1585,24 @@
     }
   }
 
+  // Pistola Bluetooth/USB aunque el cursor no esté en el buscador (por ejemplo, después de tocar el mapa del rack o un botón):
+  // la pistola "escribe" rápido y termina con Enter. Solo cuenta si son 6 o más dígitos seguidos de Enter (igual que tipear un código en el buscador).
+  let pistola = { buf: '', t: 0 };
+  document.addEventListener('keydown', (e) => {
+    if ($('#view-count').hidden || !current || current.finishedAt || $('#dlg').open) return;
+    const el = e.target;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return; // ahí lo maneja cada campo
+    const ahora = e.timeStamp; // hora en que se presionó la tecla (no cuando la app alcanzó a procesarla)
+    if (ahora - pistola.t > 250) pistola.buf = '';
+    pistola.t = ahora;
+    if (e.key === 'Enter') {
+      const v = pistola.buf; pistola.buf = '';
+      if (v.length >= 6 && /\d{6,}/.test(v)) { e.preventDefault(); handleCode(v, { enCola: true }); }
+      return;
+    }
+    if (e.key.length === 1) pistola.buf += e.key;
+  }, true);
+
   // Lector de código de barras USB/Bluetooth (o tipear código + Enter) en el buscador.
   $('#search').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
@@ -1592,7 +1615,7 @@
       e.preventDefault();
       $('#search').value = '';
       renderCount();
-      handleCode(v);
+      handleCode(v, { enCola: true });
     }
   });
 
@@ -1837,6 +1860,18 @@
     'ubicación dudosa': 'Ubicación dudosa: pasa más despacio y sin girar la tablet.',
     'poco detalle': 'Poca luz o imagen desenfocada: acércate un poco o enciende la linterna.',
   };
+  const soloGuia = () => ajustes.usoMapa !== 'contar';
+  // Textos y botones del mapa según el ajuste del administrador.
+  function aplicarUsoMapa() {
+    const g = soloGuia();
+    $('#rmFinish').innerHTML = ic('check') + (g ? ' Terminar' : ' Terminar y sumar');
+    $('#arFin').textContent = g ? 'Terminar' : 'Terminar y sumar';
+    $('#arSalir').hidden = g;
+    $('#rmList').hidden = g; $('#arList').hidden = g;
+    $('#rmVacio').textContent = g
+      ? 'Aquí aparecerá la foto del rack. Al pasar la cámara de cerca, lo ya revisado se pinta de verde para no pasar de nuevo. El conteo se hace con la pistola o escaneando, como siempre.'
+      : 'Aquí aparecerá la foto del rack. Después, al pasar la cámara de cerca, cada parte se pinta de verde y cada caja se cuenta una sola vez.';
+  }
   function rmEstado(cls, txt) { const e = $('#rmStatus'); e.className = 'rm-status ' + (cls || ''); e.textContent = txt; }
   function rmDibujar() {
     const c = $('#rmCanvas');
@@ -1864,18 +1899,20 @@
       g.beginPath(); g.arc(it.x, it.y, ok ? R : R * 0.6, 0, Math.PI * 2);
       g.fillStyle = ok ? (it.nombre ? '#157a46' : '#a8590a') : 'rgba(168, 89, 10, 0.8)'; g.fill();
       g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
-      if (ok) { n++; g.fillStyle = '#fff'; g.fillText(String(n), it.x, it.y + 1); }
+      if (ok && !soloGuia()) { n++; g.fillStyle = '#fff'; g.fillText(String(n), it.x, it.y + 1); }
     }
     // Resumen por producto (lo contado en este mapa, no lo que dice el sistema).
     const grupos = new Map();
     for (const it of rmContadas()) { const k = it.nombre || 'Código ' + it.codigo; grupos.set(k, (grupos.get(k) || 0) + 1); }
     $('#rmList').innerHTML = [...grupos].map(([k, v]) => `<li class="${k.startsWith('Código ') ? 'otro' : ''}"><b>${esc(k)}</b><span>${v} ${v === 1 ? 'caja' : 'cajas'}${k.startsWith('Código ') ? ' · no está en la lista' : ''}</span></li>`).join('');
-    $('#rmFinish').disabled = !rmContadas().some((i) => i.nombre);
+    $('#rmFinish').disabled = soloGuia() ? !rm.listo : !rmContadas().some((i) => i.nombre);
+    if (soloGuia() && rm.cobertura.length) $('#rmPaso').textContent = 'En verde lo ya revisado; lo que falta está en gris. El conteo se hace con la pistola o escaneando.';
   }
   function abrirMapa() {
     stopScanner();
     $('#rackMap').hidden = false;
-    $('#rmPaso').textContent = '1. Saca una foto de lejos donde salga el rack completo (bien derecha y con luz).';
+    $('#rmPaso').textContent = '1. Saca una foto de lejos donde salga el rack completo (bien derecha y con luz).' + (soloGuia() ? ' El mapa es solo una guía: no suma al conteo.' : '');
+    aplicarUsoMapa();
     rmEstado('', '');
     $('#rmVacio').hidden = !!rm.foto;
     $('#rackMap').scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -1969,7 +2006,7 @@
         rm.ubicados++;
         if (r.quad) rm.cobertura.push(r.quad);
         rm.cajas = r.cajas;
-        rmEstado('ok', `Ubicado · ${rmContadas().length} cajas en el mapa`);
+        rmEstado('ok', soloGuia() ? 'Ubicado · sigue por lo que está en gris' : `Ubicado · ${rmContadas().length} cajas en el mapa`);
         if (r.nuevas) beep(true);
       } else if (r.conflicto) rmEstado('warn', 'Se perdió la ubicación: vuelve a una zona verde del mapa y sigue desde ahí.');
       else rmEstado('warn', MOTIVOS_MAPA[r.motivo] || 'Buscando dónde estás en el mapa…');
@@ -1997,6 +2034,11 @@
   $('#rmFinish').onclick = async () => {
     if (!rm.listo) return;
     detenerCamaraMapa();
+    if (soloGuia()) {
+      audit('Usó el mapa del rack como guía', { detalle: `${rm.cajas.filter((c) => c.vistas >= 2).length} cajas reconocidas (no se suman) · ${rm.ubicados} de ${rm.cuadros} imágenes ubicadas` });
+      flash(`${ic('check')}<span>Mapa cerrado. El conteo no cambió: se cuenta con la pistola o escaneando.</span>`, 'ok');
+      return cerrarMapa();
+    }
     if (await sumarCajas(rmContadas(), { origen: 'mapa', detalleExtra: ` · ${rm.ubicados} de ${rm.cuadros} imágenes ubicadas` })) cerrarMapa();
   };
 
@@ -2032,6 +2074,7 @@
           const sesion = arEstado.sesion; arEstado.sesion = null;
           if (!sesion) return;
           const inst = arContadas(reg);
+          if (soloGuia()) { audit('Usó el modo AR como guía', { detalle: `${inst.length} cajas reconocidas (no se suman)` }); return; }
           if (arEstado.sumar && inst.length) { if (await sumarCajas(inst, { origen: 'ar' })) cerrarMapa(); }
           else if (inst.length) audit('Salió del modo AR sin sumar', { detalle: `${inst.length} cajas no sumadas` });
         },
@@ -2856,6 +2899,7 @@
     else if (r.value === 'pass') changePassword(me);
   };
 
+  const USO_MAPA = { guia: 'Solo guía', contar: 'Guía y cuenta' };
   async function editAjustes() {
     let err = '';
     for (;;) {
@@ -2866,18 +2910,28 @@
           Si pasa más tiempo, solo estos minutos se cuentan como trabajo y el resto queda como pausa en el reporte de la QF.</p>
           <p class="small muted">Ejemplo con 3: si pasan 2 min, está contando; si pasan 10 min, son 3 min contando y 7 de pausa.</p>
           <p class="small muted">Se aplica a los conteos desde ahora; los registrados antes mantienen la regla con que se midieron.</p>
+          <p class="lbl-sec"><b>Mapa del rack (foto o modo AR)</b></p>
+          <div class="choice-list">
+            <label class="choice"><input type="radio" name="usoMapa" value="guia" ${ajustes.usoMapa !== 'contar' ? 'checked' : ''}>
+              <span><b>Solo guía</b><small>La cámara arma el mapa y marca lo ya revisado para no pasar de nuevo. No suma nada: se cuenta con la pistola o escaneando.</small></span></label>
+            <label class="choice"><input type="radio" name="usoMapa" value="contar" ${ajustes.usoMapa === 'contar' ? 'checked' : ''}>
+              <span><b>Guía y cuenta</b><small>Además cuenta cada caja que ve con el código a la vista y, al terminar, la suma al conteo.</small></span></label>
+          </div>
           ${err ? `<p class="login-error" role="alert">${esc(err)}</p>` : ''}`,
         buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
       if (r.value !== 'ok') return;
       const p = Number(r.fields.pausaMin);
       if (!Number.isInteger(p) || p < 1 || p > 30) { err = 'Escribe un número entero de minutos entre 1 y 30.'; continue; }
-      const antes = ajustes.pausaMin;
+      const uso = r.fields.usoMapa === 'contar' ? 'contar' : 'guia';
+      const antes = { ...ajustes };
       if (SERVER) {
-        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p } } }); setAjustes(res.ajustes); }
+        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p, usoMapa: uso } } }); setAjustes(res.ajustes); }
         catch (e) { err = e.message; continue; }
-      } else setAjustes({ pausaMin: p });
-      if (p !== antes) audit('Cambió los ajustes', { doc: null, detalle: `pausa desde ${antes} → ${p} min` });
-      return flash(`Guardado: pausa desde ${p} min sin registrar.`);
+      } else setAjustes({ pausaMin: p, usoMapa: uso });
+      const cambios = [p !== antes.pausaMin ? `pausa desde ${antes.pausaMin} → ${p} min` : '', uso !== antes.usoMapa ? `mapa del rack: ${USO_MAPA[antes.usoMapa]} → ${USO_MAPA[uso]}` : ''].filter(Boolean);
+      if (cambios.length) audit('Cambió los ajustes', { doc: null, detalle: cambios.join(' · ') });
+      aplicarUsoMapa();
+      return flash(`Guardado: pausa desde ${p} min · mapa del rack: ${USO_MAPA[uso].toLowerCase()}.`);
     }
   }
 

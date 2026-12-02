@@ -78,6 +78,11 @@ En pruebas con 20 imágenes difíciles (códigos chicos, rotados, borrosos y de 
 
 Para contar un mini-rack completo sin repetir cajas, en el conteo se toca **Mapa del rack**:
 
+El administrador elige su uso en **Mi cuenta → Ajustes del conteo**:
+- **Solo guía** (por defecto): el mapa marca en verde lo ya revisado para no pasar de nuevo, y no suma nada. Se cuenta con la pistola Bluetooth (funciona con el mapa abierto) o escaneando, como siempre. El botón final dice "Terminar".
+- **Guía y cuenta**: además cuenta cada caja con el código a la vista y la suma al terminar (pasos de abajo).
+
+
 1. **Foto de lejos** del rack completo. Es el **mapa**: no se lee ningún código en ella, sirve para saber dónde se está.
 2. **Pasar la cámara de cerca** (a unos 20 cm), despacio, repisa por repisa. La app ubica cada imagen dentro del mapa:
    - lo ya revisado se pinta de **verde** y lo que falta queda **gris**;

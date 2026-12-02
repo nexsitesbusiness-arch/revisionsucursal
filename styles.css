@@ -559,3 +559,4 @@ table.log td:nth-child(6) { min-width: 180px; }
 .ar-overlay .foto-res { max-height: 30vh; overflow: auto; margin: 0; }
 .ar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ar-actions .btn { flex: 1; }
+.lbl-sec { margin: 16px 0 0; font-size: 14px; }
