@@ -2,6 +2,22 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 02-12-2026 · Pedidos desde la guía de despacho electrónica
+
+- **Nuevo pedido → Guía de despacho:** se pega el **enlace de Acepta** de la guía (DTE tipo 52) o la **lista de guías** copiada del portal (con encabezados: folio, uri, cdgintrecep…). Con una lista se crea **un pedido por guía**, cada uno para su sucursal.
+  - También se puede **subir el XML** (vista XML de Acepta) con "Subir archivo". Esta opción sirve también en la demo sin servidor.
+- De cada guía se toma:
+  - el folio, que da el nombre del pedido ("Guía 2045784");
+  - la fecha y la **sucursal de destino** (`CdgIntRecep`, ej. CL0109);
+  - por producto: el código interno (material del maestro), el nombre, la cantidad, el precio y, del campo `DscItem` ("nro*lote*dd.mm.aaaa"), el **lote** y el **vencimiento**. Un vencimiento con año 3000 significa "sin vencimiento".
+- El código de barras se agrega desde el maestro, así que al escanear un DataMatrix se verifica el lote de la guía. Con el maestro real, los 22 productos de 2 guías de prueba tenían código de barras.
+- **No se carga dos veces la misma guía:** el pedido guarda el folio (`guia`). Si una guía ya existe, se avisa al subirla y una lista la salta.
+- Servidor: nuevo `api/guia.php`, solo para el administrador.
+  - Descarga el XML de Acepta (`ca4webv3/XmlSource`) y lo pasa a UTF-8.
+  - **Seguridad:** solo acepta enlaces `*.acepta.com/v01/…`. Rechaza otros sitios, dominios parecidos y la red interna, para que el servidor no se use para consultar otros sitios. No sigue redirecciones, corta a los 5 MB y queda en la bitácora.
+- Pruebas: 6 nuevas de la API (94 de 94) y `navegador_guia.js` (guía de ejemplo `ejemplos/guia-despacho-ejemplo.xml`, con datos ficticios). Se probó además con 2 guías reales (enlace y lista) sin guardarlas en el repositorio.
+- **Siguiente paso (pendiente):** recibir las guías en una **casilla de correo** y que el servidor las cargue solo. Necesita la casilla y su acceso.
+
 ## 02-12-2026 · Mapa del rack: "Solo guía" o "Guía y cuenta"
 
 - Nuevo ajuste del administrador en **Ajustes del conteo**: uso del mapa del rack (foto o modo AR). Lo pidió Bastian: el mapa no es para contar como tal.

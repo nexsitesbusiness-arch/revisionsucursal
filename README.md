@@ -26,6 +26,10 @@ App web para revisar el pedido que llega a la sucursal sin buscar producto por p
 
    Se puede exportar a Excel/CSV, imprimir o compartir el resumen por WhatsApp. Si se reabre el conteo, queda registrado.
 
+## Pedidos desde la guía de despacho electrónica
+
+En **Nuevo pedido → Guía de despacho** se pega el enlace de Acepta de la guía o la lista de guías copiada del portal (se crea un pedido por guía, para su sucursal). También se puede subir el XML ("vista XML" de Acepta). La app toma la sucursal, los productos, las cantidades, los lotes y los vencimientos, y pone el código de barras desde el maestro. Una guía ya cargada no se repite. Ejemplo con datos ficticios: `ejemplos/guia-despacho-ejemplo.xml`.
+
 ## Usuarios e inicio de sesión
 
 - La primera vez la app pide crear el **administrador** (nombre, usuario y contraseña).

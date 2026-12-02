@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Guía de despacho de EJEMPLO (datos ficticios) con la misma estructura que el XML de Acepta (DTE tipo 52 del SII). -->
+<Document Domain="webdte" Type="GuiaDespacho">
+  <Content>
+    <DTE version="1.0">
+      <Documento ID="F999901T52">
+        <Encabezado>
+          <IdDoc>
+            <TipoDTE>52</TipoDTE>
+            <Folio>999901</Folio>
+            <FchEmis>2026-12-01</FchEmis>
+            <IndTraslado>5</IndTraslado>
+          </IdDoc>
+          <Emisor>
+            <RUTEmisor>76000000-0</RUTEmisor>
+            <RznSoc>FARMACIA DE EJEMPLO S.A.</RznSoc>
+            <Sucursal>CD01</Sucursal>
+          </Emisor>
+          <Receptor>
+            <RUTRecep>76000000-0</RUTRecep>
+            <CdgIntRecep>CL0099</CdgIntRecep>
+            <RznSocRecep>FARMACIA DE EJEMPLO S.A.</RznSocRecep>
+          </Receptor>
+          <Totales>
+            <MntNeto>394980</MntNeto>
+            <TasaIVA>19.0</TasaIVA>
+            <IVA>75046</IVA>
+            <MntTotal>470026</MntTotal>
+          </Totales>
+        </Encabezado>
+        <Detalle>
+          <NroLinDet>1</NroLinDet>
+          <CdgItem>
+            <TpoCodigo>INT1</TpoCodigo>
+            <VlrCodigo>100990</VlrCodigo>
+          </CdgItem>
+          <NmbItem>CEFALMIN COMPRIMIDOS X20</NmbItem>
+          <DscItem>930300001*CF2411*31.01.2027</DscItem>
+          <QtyItem>12.0</QtyItem>
+          <UnmdItem>PCE</UnmdItem>
+          <PrcItem>3990.0</PrcItem>
+          <MontoItem>47880</MontoItem>
+        </Detalle>
+        <Detalle>
+          <NroLinDet>2</NroLinDet>
+          <CdgItem>
+            <TpoCodigo>INT1</TpoCodigo>
+            <VlrCodigo>100995</VlrCodigo>
+          </CdgItem>
+          <NmbItem>NAPROXENO COMPRIMIDOS</NmbItem>
+          <DscItem>930300001*NX7781*30.06.2027</DscItem>
+          <QtyItem>10.0</QtyItem>
+          <UnmdItem>PCE</UnmdItem>
+          <PrcItem>2490.0</PrcItem>
+          <MontoItem>24900</MontoItem>
+        </Detalle>
+        <Detalle>
+          <NroLinDet>3</NroLinDet>
+          <CdgItem>
+            <TpoCodigo>INT1</TpoCodigo>
+            <VlrCodigo>101302</VlrCodigo>
+          </CdgItem>
+          <NmbItem>PARACETAMOL 500 MG X16 COMP</NmbItem>
+          <DscItem>930300001*P5521*31.05.2027</DscItem>
+          <QtyItem>30.0</QtyItem>
+          <UnmdItem>PCE</UnmdItem>
+          <PrcItem>990.0</PrcItem>
+          <MontoItem>29700</MontoItem>
+        </Detalle>
+        <Detalle>
+          <NroLinDet>4</NroLinDet>
+          <CdgItem>
+            <TpoCodigo>INT1</TpoCodigo>
+            <VlrCodigo>100245</VlrCodigo>
+          </CdgItem>
+          <NmbItem>INSULINA GLARGINA 100 UI/ML LAPICERA</NmbItem>
+          <DscItem>930300002*IG2201*28.02.2027</DscItem>
+          <QtyItem>6.0</QtyItem>
+          <UnmdItem>PCE</UnmdItem>
+          <PrcItem>38900.0</PrcItem>
+          <MontoItem>233400</MontoItem>
+        </Detalle>
+        <Detalle>
+          <NroLinDet>5</NroLinDet>
+          <CdgItem>
+            <TpoCodigo>INT1</TpoCodigo>
+            <VlrCodigo>103001</VlrCodigo>
+          </CdgItem>
+          <NmbItem>ALCOHOL GEL 250 ML</NmbItem>
+          <DscItem>930300003*AG0915*31.01.2028</DscItem>
+          <QtyItem>40.0</QtyItem>
+          <UnmdItem>PCE</UnmdItem>
+          <PrcItem>1290.0</PrcItem>
+          <MontoItem>51600</MontoItem>
+        </Detalle>
+        <Detalle>
+          <NroLinDet>6</NroLinDet>
+          <CdgItem>
+            <TpoCodigo>INT1</TpoCodigo>
+            <VlrCodigo>999001</VlrCodigo>
+          </CdgItem>
+          <NmbItem>PRODUCTO NUEVO QUE NO ESTA EN EL MAESTRO</NmbItem>
+          <DscItem>930300003*LT01*30.12.3000</DscItem>
+          <QtyItem>5.0</QtyItem>
+          <UnmdItem>PCE</UnmdItem>
+          <PrcItem>1500.0</PrcItem>
+          <MontoItem>7500</MontoItem>
+        </Detalle>
+        <Referencia>
+          <NroLinRef>1</NroLinRef>
+          <TpoDocRef>802</TpoDocRef>
+          <FolioRef>30100001</FolioRef>
+          <FchRef>2026-12-01</FchRef>
+        </Referencia>
+      </Documento>
+    </DTE>
+  </Content>
+</Document>

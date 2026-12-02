@@ -613,8 +613,9 @@
   // CARGA (CENTRAL)
   // =========================================================
   let draft = [];
+  let guiaInfo = null; // datos de la guía de despacho cargada (folio, fecha, referencia)
   function startLoad() {
-    draft = [];
+    draft = []; guiaInfo = null;
     $('#orderName').value = '';
     $('#orderBranch').value = '';
     setLoadStatus('');
@@ -732,7 +733,13 @@
     const name = f.name.toLowerCase();
     let items = [], exact = true;
     setLoadStatus(`Leyendo ${esc(f.name)}…`, 'busy');
-    if (/\.(csv|txt)$/.test(name)) {
+    if (/\.xml$/.test(name) || f.type === 'text/xml') {
+      // El XML de Acepta viene en ISO-8859-1: se decodifica según lo que declara.
+      const buf = await f.arrayBuffer();
+      const head = new TextDecoder('latin1').decode(buf.slice(0, 200));
+      const enc = /encoding="ISO-8859-1"/i.test(head) ? 'latin1' : 'utf-8';
+      return cargarGuia(new TextDecoder(enc).decode(buf), f.name);
+    } else if (/\.(csv|txt)$/.test(name)) {
       items = rowsToItems(parseDelimited(await f.text()));
     } else if (/\.(xlsx|xls)$/.test(name)) {
       const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true });
@@ -765,6 +772,76 @@
     if (!$('#orderName').value && !isPhoto) $('#orderName').value = f.name.replace(/\.[^.]+$/, '');
     setLoadStatus(exact ? `${items.length} productos cargados de ${esc(f.name)}.`
       : `${items.length} productos leídos de ${isPhoto ? 'la foto' : esc(f.name)}. Revisa las filas marcadas en amarillo y corrige lo que haga falta antes de guardar.`, exact ? 'ok' : 'warn');
+  }
+
+  // ---------- Guía de despacho electrónica (DTE 52) ----------
+  const guiaYaCargada = (folio) => folio && db.orders.find((o) => o.tipo !== 'inventario' && (o.guia === folio || o.nombre === 'Guía ' + folio));
+  // Productos de la guía con el código de barras del maestro (la guía trae el material, no el EAN).
+  function itemsDeGuia(g) {
+    return g.items.map((i) => {
+      const cat = catalogFind(normCode(i.sku));
+      return { sku: i.sku, codigo: cat && cat.ean ? cat.ean : '', producto: i.producto, lote: i.lote, vencimiento: i.vencimiento,
+        cantidad: i.cantidad, precio: i.precio, ...(cat && cat.grupo ? { categoria: cat.grupo } : {}), ...(cat ? {} : { fueraCatalogo: true }) };
+    });
+  }
+  function cargarGuia(xml, origen) {
+    const g = Importar.parseGuiaDTE(xml);
+    if (!g.items.length) throw new Error('La guía no trae productos.');
+    const dup = guiaYaCargada(g.folio);
+    draft = []; guiaInfo = { folio: g.folio, fecha: g.fecha, referencia: g.referencia };
+    const items = itemsDeGuia(g);
+    addToDraft(items);
+    $('#orderName').value = 'Guía ' + g.folio;
+    if (g.sucursal) $('#orderBranch').value = g.sucursal;
+    const sinEan = items.filter((i) => !i.codigo).length;
+    setLoadStatus(`Guía de despacho <b>${esc(g.folio)}</b> del ${esc(g.fecha)} para <b>${esc(g.sucursal || 'sucursal sin código')}</b>: ${items.length} productos con lote y vencimiento.`
+      + (sinEan ? ` ${sinEan === 1 ? '1 producto no está en el maestro (sin código de barras): se cuenta buscándolo' : sinEan + ' productos no están en el maestro (sin código de barras): se cuentan buscándolos'} por nombre.` : ' Todos tienen código de barras del maestro.')
+      + (dup ? ` <b>Ojo:</b> ya existe un pedido con esta guía (${esc(dup.nombre)}).` : ''), dup || sinEan ? 'warn' : 'ok');
+    audit('Leyó guía de despacho', { doc: null, detalle: `folio ${g.folio} · ${g.sucursal} · ${items.length} productos · ${origen}` });
+  }
+  async function descargarGuia(url) {
+    if (!SERVER) throw new Error('Sin servidor la app no puede descargar desde Acepta. Abre el enlace, toca "XML", guarda el archivo y súbelo con "Subir archivo".');
+    return (await api('guia.php', { method: 'POST', body: { url } })).xml;
+  }
+  $('#btnGuia').onclick = async () => {
+    const r = await ask({ title: 'Guía de despacho',
+      html: `<p class="small muted">Pega el <b>enlace</b> de la guía (el de Acepta) o la <b>lista de guías</b> copiada del portal, con sus encabezados. Con una lista se crea un pedido por guía, cada uno para su sucursal.</p>
+        <label>Enlace o lista<textarea name="txt" rows="6" placeholder="https://….acepta.com/v01/…"></textarea></label>
+        ${SERVER ? '' : '<p class="small muted">Sin servidor no se puede descargar desde Acepta: abre la guía, toca "XML", guarda el archivo y súbelo con "Subir archivo".</p>'}`,
+      buttons: [{ label: 'Cancelar', value: '' }, { label: 'Cargar', value: 'ok', cls: 'primary' }] });
+    if (r.value !== 'ok') return;
+    const lista = Importar.parseListaGuias(r.fields.txt || '');
+    if (!lista.length) return setLoadStatus('No encontré enlaces de Acepta en lo que pegaste.', 'err');
+    if (lista.length === 1) {
+      setLoadStatus('Descargando la guía desde Acepta…', 'busy');
+      try { cargarGuia(await descargarGuia(lista[0].url), 'enlace'); } catch (e) { setLoadStatus(esc(e.message), 'err'); }
+      return;
+    }
+    await crearPedidosDesdeGuias(lista);
+  };
+  // Varias guías: un pedido por guía, para la sucursal que dice cada una. Las ya cargadas se saltan.
+  async function crearPedidosDesdeGuias(lista) {
+    const ok = [], saltadas = [], errores = [];
+    for (let k = 0; k < lista.length; k++) {
+      const x = lista[k];
+      setLoadStatus(`Cargando guías: ${k + 1} de ${lista.length}${x.folio ? ' (folio ' + esc(x.folio) + ')' : ''}…`, 'busy');
+      if (x.folio && guiaYaCargada(x.folio)) { saltadas.push(x.folio); continue; }
+      try {
+        const g = Importar.parseGuiaDTE(await descargarGuia(x.url));
+        if (guiaYaCargada(g.folio)) { saltadas.push(g.folio); continue; }
+        const o = newOrder({ nombre: 'Guía ' + g.folio, sucursal: g.sucursal || x.sucursal, fechaSistema: g.fecha, items: itemsDeGuia(g).map((i) => ({ id: uid(), ...i })) });
+        o.guia = g.folio;
+        const saved = await persistNewDoc(o);
+        audit('Creó pedido', { docId: saved.id, doc: saved.nombre, sucursal: saved.sucursal || null, detalle: `guía de despacho ${g.folio} · ${saved.items.length} productos` });
+        ok.push(`${g.folio} → ${g.sucursal}`);
+      } catch (e) { errores.push(`${x.folio || x.url.slice(0, 40)}: ${e.message}`); }
+    }
+    setLoadStatus(`${ok.length} pedidos creados desde guías de despacho${saltadas.length ? `, ${saltadas.length} ya estaban cargadas` : ''}${errores.length ? `, ${errores.length} con error` : ''}.`, errores.length ? 'warn' : 'ok');
+    await ask({ title: 'Guías de despacho cargadas', buttons: [{ label: 'Aceptar', value: 'ok', cls: 'primary' }], html: `<p><b>${ok.length}</b> pedidos creados, cada uno para su sucursal.</p>
+      ${ok.length ? `<ul class="small">${ok.map((t) => `<li>Guía ${esc(t)}</li>`).join('')}</ul>` : ''}
+      ${saltadas.length ? `<p class="small muted">Ya cargadas antes (no se repiten): ${saltadas.map(esc).join(', ')}.</p>` : ''}
+      ${errores.length ? `<p class="small">Con error:</p><ul class="small">${errores.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}` });
+    if (ok.length) renderHome();
   }
 
   $('#fileExcel').onchange = async (e) => {
@@ -859,8 +936,10 @@
     const o = newOrder({
       nombre: $('#orderName').value.trim() || 'Pedido ' + hoy(),
       sucursal: $('#orderBranch').value.trim(),
+      fechaSistema: guiaInfo ? guiaInfo.fecha : '',
       items: draft.map(({ revisar, ...i }) => i),
     });
+    if (guiaInfo) o.guia = guiaInfo.folio;
     if (SERVER && !o.sucursal) { $('#orderBranch').focus(); return setLoadStatus('Escribe la sucursal de destino (por ejemplo CL0099 CENTRO): sin ella nadie en la sucursal verá el pedido.', 'err'); }
     let saved;
     guardando = true; $('#btnSaveOrder').disabled = true;

@@ -335,5 +335,51 @@
     return { sucursal, fecha, items };
   }
 
-  global.Importar = { fromWord, fromPdf, fromImage, alignToHeader, looseItems, loadScript, prepareImage, parseExistencias };
+  // ---------- Guía de despacho electrónica (DTE tipo 52 del SII) ----------
+  // El XML trae el encabezado (folio, fecha, sucursal de destino en CdgIntRecep) y una línea <Detalle> por producto:
+  // código interno (CdgItem/VlrCodigo = material del maestro), nombre, cantidad, precio y, en DscItem,
+  // "<nro>*<lote>*<vencimiento dd.mm.aaaa>". Un vencimiento con año > 2100 significa "sin vencimiento".
+  function parseGuiaDTE(xmlText) {
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('El archivo no es un XML válido.');
+    const dte = doc.getElementsByTagName('Documento')[0] || doc.getElementsByTagName('DTE')[0];
+    const one = (root, tag) => { const e = root && root.getElementsByTagName(tag)[0]; return e ? e.textContent.trim() : ''; };
+    if (!dte || one(dte, 'TipoDTE') !== '52') throw new Error('El XML no es una guía de despacho electrónica (DTE tipo 52).');
+    const iso = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '');
+    const items = [...dte.getElementsByTagName('Detalle')].map((d) => {
+      const desc = one(d, 'DscItem').split('*').map((x) => x.trim());
+      let venc = '';
+      const m = (desc[2] || '').match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+      if (m && +m[3] <= 2100) venc = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      const num = (t) => { const n = parseFloat(String(t).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+      return {
+        sku: one(d, 'VlrCodigo'), producto: one(d, 'NmbItem'), lote: desc.length >= 3 ? desc[1] : '', vencimiento: venc,
+        cantidad: num(one(d, 'QtyItem')), precio: num(one(d, 'PrcItem')), unidad: one(d, 'UnmdItem'),
+      };
+    }).filter((i) => i.producto && i.cantidad > 0);
+    const ref = dte.getElementsByTagName('Referencia')[0];
+    const fch = iso(one(dte, 'FchEmis'));
+    return {
+      folio: one(dte, 'Folio'), fecha: fch ? fch.split('-').reverse().join('-') : '', sucursal: one(dte, 'CdgIntRecep'),
+      origen: one(dte.getElementsByTagName('Emisor')[0], 'Sucursal'), referencia: ref ? one(ref, 'FolioRef') : '',
+      montoTotal: num0(one(dte, 'MntTotal')), items,
+    };
+  }
+  const num0 = (t) => +t || 0;
+  // Lista de guías copiada del portal (una fila por documento, separada por tabuladores, con encabezados
+  // folio, uri y cdgintrecep), o enlaces sueltos, uno por línea. Devuelve [{folio, url, sucursal, fecha, monto}].
+  function parseListaGuias(text) {
+    const lines = String(text).split(/\r?\n/).filter((l) => l.trim());
+    if (!lines.length) return [];
+    const head = lines[0].split('\t').map((h) => h.trim().toLowerCase());
+    const col = (n) => head.indexOf(n);
+    if (col('uri') >= 0 && col('folio') >= 0) {
+      return lines.slice(1).map((l) => l.split('\t')).filter((c) => /acepta\.com/i.test(c[col('uri')] || '') && (col('tipo') < 0 || c[col('tipo')].trim() === '52'))
+        .map((c) => ({ folio: (c[col('folio')] || '').trim(), url: c[col('uri')].trim(), sucursal: col('cdgintrecep') >= 0 ? (c[col('cdgintrecep')] || '').trim() : '',
+          fecha: col('emision') >= 0 ? (c[col('emision')] || '').trim() : '', monto: col('monto_total') >= 0 ? +c[col('monto_total')] || 0 : 0 }));
+    }
+    return lines.map((l) => (l.match(/https?:\/\/[^\s"']+/) || [])[0]).filter(Boolean).map((url) => ({ folio: '', url, sucursal: '', fecha: '', monto: 0 }));
+  }
+
+  global.Importar = { fromWord, fromPdf, fromImage, alignToHeader, looseItems, loadScript, prepareImage, parseExistencias, parseGuiaDTE, parseListaGuias };
 })(window);

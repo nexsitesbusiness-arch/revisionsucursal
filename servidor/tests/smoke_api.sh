@@ -39,6 +39,12 @@ check "Por defecto el mapa del rack es solo guía" "$(call qf GET ajustes.php >/
 check "Uso del mapa inválido rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"todo"}}')" 400
 check "Admin deja el mapa en guía y cuenta" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"contar"}}')" 200
 check "El auxiliar recibe el uso del mapa" "$(call aux GET ajustes.php >/dev/null; grep -c '"usoMapa":"contar"' "$T/out")" 1
+check "Auxiliar no puede descargar guías de despacho" "$(call aux POST guia.php '{"url":"https://webdte2612.acepta.com/v01/ABC?k=1"}')" 403
+check "QF no puede descargar guías de despacho" "$(call qf POST guia.php '{"url":"https://webdte2612.acepta.com/v01/ABC?k=1"}')" 403
+check "Guía: enlace de otro sitio rechazado (no consulta sitios ajenos)" "$(call admin POST guia.php '{"url":"https://evil.example.com/v01/ABC"}')" 400
+check "Guía: dominio parecido rechazado" "$(call admin POST guia.php '{"url":"https://acepta.com.evil.cl/v01/ABC"}')" 400
+check "Guía: ruta distinta de /v01/ rechazada" "$(call admin POST guia.php '{"url":"https://webdte2612.acepta.com/ca4webv3/XmlSource?url=x"}')" 400
+check "Guía: red interna rechazada" "$(call admin POST guia.php '{"url":"http://127.0.0.1/v01/ABC"}')" 400
 echo "Documento:"
 DOC='{"documento":{"id":"doc000001","tipo":"inventario","nombre":"Inventario CL0099","sucursal":"CL0099 CENTRO","items":[{"id":"i1","sku":"100990","codigo":"7800038041210","producto":"CEFALMIN COMPRIMIDOS X20","cantidad":59,"precio":1000,"vencimiento":"2027-01-31"},{"id":"i2","sku":"100871","codigo":"7801234500037","producto":"ATORVASTATINA 20 MG","cantidad":17,"precio":2000}],"counts":{},"extras":[],"evid":{},"log":[]}}'
 check "Auxiliar no puede crear documentos" "$(call aux POST documentos.php "$DOC")" 403

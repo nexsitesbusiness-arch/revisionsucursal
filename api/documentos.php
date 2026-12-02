@@ -45,6 +45,8 @@ function new_doc(array $d, array $u): array {
         'id' => (string) ($d['id'] ?? ''), 'tipo' => (string) ($d['tipo'] ?? ''),
         'nombre' => mb_substr(trim((string) ($d['nombre'] ?? '')), 0, 200), 'sucursal' => mb_substr(trim((string) ($d['sucursal'] ?? '')), 0, 120),
         'fechaSistema' => mb_substr((string) ($d['fechaSistema'] ?? ''), 0, 40), 'origen' => mb_substr((string) ($d['origen'] ?? 'central'), 0, 20),
+        // Folio de la guía de despacho de la que salió el pedido (para no cargarla dos veces).
+        'guia' => preg_match('/^\d{1,20}$/', (string) ($d['guia'] ?? '')) ? (string) $d['guia'] : null,
         'creado' => now_ms(), 'creadoPor' => $u['nombre'], 'items' => $items,
         'counts' => [], 'extras' => [], 'evid' => [], 'log' => [], 'finishedAt' => null, 'reopened' => 0,
     ];

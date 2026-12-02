@@ -284,7 +284,7 @@ function doc_resumen(array $d): array {
         if ($c != 0) { if (!isset($rev[$x['id'] ?? '']) && !isset($old[$x['id'] ?? ''])) $pend++; }
     }
     return [
-        'tipo' => $d['tipo'] ?? 'pedido', 'nombre' => $d['nombre'] ?? '', 'sucursal' => $d['sucursal'] ?? '', 'fechaSistema' => $d['fechaSistema'] ?? '',
+        'tipo' => $d['tipo'] ?? 'pedido', 'nombre' => $d['nombre'] ?? '', 'sucursal' => $d['sucursal'] ?? '', 'fechaSistema' => $d['fechaSistema'] ?? '', 'guia' => $d['guia'] ?? null,
         'creado' => $d['creado'] ?? null, 'creadoPor' => $d['creadoPor'] ?? '', 'finishedAt' => $d['finishedAt'] ?? null, 'contadoPor' => $d['contadoPor'] ?? '',
         'verifiedAt' => $d['verifiedAt'] ?? null, 'verifiedBy' => $d['verifiedBy'] ?? '', 'reopened' => $d['reopened'] ?? 0,
         'n_items' => count($d['items'] ?? []), 'contados' => $contados, 'unidades' => $unid, 'desviaciones' => $desv, 'pendientes' => $pend,

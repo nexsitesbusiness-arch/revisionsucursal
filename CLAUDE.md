@@ -39,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (88 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js y simulacion_inventario.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (94 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js y navegador_guia.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -53,6 +53,7 @@ servidor/tests/   smoke_api.sh (88 pruebas de la API), navegador_auditoria.js, n
 
 ## Reglas de negocio que no son obvias
 
+0a. **Pedidos desde la guía de despacho (DTE 52):** el admin pega el enlace de Acepta o la lista del portal (o sube el XML). `Importar.parseGuiaDTE()` lee folio, sucursal (`CdgIntRecep`) y por línea el material (`VlrCodigo`), cantidad, precio, y lote y vencimiento desde `DscItem` (`nro*lote*dd.mm.aaaa`; año > 2100 = sin vencimiento). El EAN sale del maestro. El servidor baja el XML con `api/guia.php`, que **solo acepta `*.acepta.com/v01/…`** (no abrirlo a otros sitios). El pedido guarda `guia` (folio) para no duplicar.
 0. **Quién carga qué:** el **inventario** lo carga la **QF** desde el reporte de inventario que descarga de **SPOS** (PDF, ver `Importar.parseExistencias`). Los **pedidos** y la configuración (usuarios, maestro, costos) son del **administrador**. La QF solo puede crear inventarios de su sucursal (`same_branch()` compara el código tipo CL0007) y eliminarlos mientras nadie haya contado.
 
 1. **El auxiliar cuenta a ciegas.** Nunca debe recibir `cantidad` ni `precio` del sistema: el servidor los quita en `doc_for_user()`. Al finalizar ve solo "Conteo finalizado", sin totales ni avisos de correcto o incorrecto (tampoco "lote distinto").
@@ -85,7 +86,7 @@ servidor/tests/   smoke_api.sh (88 pruebas de la API), navegador_auditoria.js, n
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (88 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (94 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA
 python3 -m http.server 8765                           # modo sin servidor

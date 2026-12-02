@@ -218,21 +218,22 @@
 
       <div class="card pad">
         <h3 class="card-title">Productos</h3>
-        <p class="muted">Sube el pedido en <b>Excel, CSV, Word o PDF</b>, o saca una <b>foto de la hoja</b>. Columnas que se reconocen: <b>código</b> de barras, <b>producto</b>, <b>lote</b>, <b>precio</b>, <b>cantidad</b> y, si quieres, <b>vencimiento</b>.</p>
+        <p class="muted">Lo más rápido: la <b>guía de despacho electrónica</b> (pega su enlace de Acepta o sube su XML): trae productos, lotes, vencimientos y la sucursal. También sirve <b>Excel, CSV, Word o PDF</b>, o una <b>foto de la hoja</b>. Columnas que se reconocen: <b>código</b> de barras, <b>producto</b>, <b>lote</b>, <b>precio</b>, <b>cantidad</b> y, si quieres, <b>vencimiento</b>.</p>
         <div class="actions">
           <label class="btn primary" tabindex="0" role="button">
             <svg class="ic"><use href="#i-upload"/></svg> Subir archivo
-            <input type="file" id="fileExcel" accept=".xlsx,.xls,.csv,.txt,.docx,.doc,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+            <input type="file" id="fileExcel" accept=".xml,text/xml,.xlsx,.xls,.csv,.txt,.docx,.doc,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
           </label>
           <label class="btn" tabindex="0" role="button">
             <svg class="ic"><use href="#i-camera"/></svg> Foto de la hoja
             <input type="file" id="fileFoto" accept="image/*" hidden>
           </label>
+          <button class="btn" id="btnGuia" type="button"><svg class="ic"><use href="#i-link"/></svg> Guía de despacho</button>
           <button class="btn" id="btnPaste"><svg class="ic"><use href="#i-clipboard"/></svg> Pegar desde Excel</button>
           <button class="btn" id="btnTemplate" type="button"><svg class="ic"><use href="#i-download"/></svg> Plantilla Excel</button>
         </div>
 
-        <p class="small muted hint">Formatos: Excel (.xlsx, .xls), CSV, Word (.docx) y PDF. Con fotos, revisa lo leído antes de guardar.</p>
+        <p class="small muted hint">Formatos: guía de despacho (XML), Excel (.xlsx, .xls), CSV, Word (.docx) y PDF. Con fotos, revisa lo leído antes de guardar.</p>
         <div id="loadStatus" class="load-status" hidden></div>
 
         <div id="pasteBox" hidden>
