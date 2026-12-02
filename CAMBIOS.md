@@ -16,6 +16,7 @@ Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
   - Descarga el XML de Acepta (`ca4webv3/XmlSource`) y lo pasa a UTF-8.
   - **Seguridad:** solo acepta enlaces `*.acepta.com/v01/…`. Rechaza otros sitios, dominios parecidos y la red interna, para que el servidor no se use para consultar otros sitios. No sigue redirecciones, corta a los 5 MB y queda en la bitácora.
 - Pruebas: 6 nuevas de la API (94 de 94) y `navegador_guia.js` (guía de ejemplo `ejemplos/guia-despacho-ejemplo.xml`, con datos ficticios). Se probó además con 2 guías reales (enlace y lista) sin guardarlas en el repositorio.
+- En un pedido cargado desde guía, la pantalla y el Excel dicen "guía del dd-mm-aaaa" (antes decía "reporte al", que es el texto de los inventarios) y el Excel incluye el folio.
 - **Siguiente paso (pendiente):** recibir las guías en una **casilla de correo** y que el servidor las cargue solo. Necesita la casilla y su acceso.
 
 ## 02-12-2026 · Mapa del rack: "Solo guía" o "Guía y cuenta"

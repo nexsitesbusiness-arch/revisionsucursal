@@ -24,7 +24,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   await p.screenshot({ path: S + '/guia-preview.png' });
   await p.click('#btnSaveOrder'); await p.waitForSelector('#view-order:not([hidden])');
   const doc = await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('revision-pedidos-v1')); return d.orders[d.orders.length - 1]; });
-  ok(doc.guia === '999901' && doc.fechaSistema === '01-12-2026', 'guarda folio y fecha de la guía');
+  ok(doc.guia === '999901' && doc.fechaSistema === '17-11-2026', 'guarda folio y fecha de la guía');
   ok(doc.items.find((i) => i.sku === '100990').vencimiento === '2027-01-31', 'vencimiento de la guía (31.01.2027 → 2027-01-31)');
   ok(!doc.items.find((i) => i.sku === '999001').vencimiento, 'vencimiento 30.12.3000 = sin vencimiento');
   // Contar con DataMatrix: lote correcto y lote distinto

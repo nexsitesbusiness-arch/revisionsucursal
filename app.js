@@ -969,7 +969,7 @@
     show('order', current.nombre);
     audit(`Abrió ${T(current).doc}`, { detalle: current.finishedAt ? 'finalizado' : 'abierto' });
     $('#orderTitle').textContent = current.nombre;
-    $('#orderMeta').textContent = `${T(current).Doc}${current.sucursal ? ' · ' + current.sucursal : ''}${current.fechaSistema ? ' · reporte al ' + current.fechaSistema : ''} · ${current.items.length} productos`;
+    $('#orderMeta').textContent = `${T(current).Doc}${current.sucursal ? ' · ' + current.sucursal : ''}${current.fechaSistema ? ' · ' + fechaDoc(current) : ''} · ${current.items.length} productos`;
     $('#shareWhat').textContent = current.tipo === 'inventario' ? 'del sistema' : 'enviadas';
     const x = orderStatus(current);
     $('#orderProgress').textContent = current.finishedAt ? `Finalizado ${fmtDate(current.finishedAt)}${current.contadoPor ? ' · contó ' + current.contadoPor : ''}${current.verifiedAt ? ' · aprobado por ' + (current.verifiedBy || 'QF') : isStaff() ? ' · por verificar' : ' · en revisión de la QF'}`
@@ -986,6 +986,8 @@
     if (isAdmin()) return true;
     return role() === 'qf' && o.tipo === 'inventario' && !o.finishedAt && !Object.keys(o.counts || {}).length && !(o.extras || []).length;
   }
+  // Fecha del documento: en un inventario, la del reporte de SPOS; en un pedido desde guía, la fecha de la guía.
+  const fechaDoc = (o) => (o.fechaSistema ? (o.tipo === 'inventario' ? 'reporte al ' : o.guia ? 'guía del ' : 'fecha ') + o.fechaSistema : '');
   // Misma sucursal: compara el código (ej. CL0007) si ambos lo traen; si no, el texto completo.
   function sameBranch(a, b) {
     const n = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -2326,7 +2328,7 @@
       ${current.finishedAt ? '' : `<div class="banner-avance">${ic('alert')}<span><b>Avance del conteo, todavía abierto.</b> Las cantidades pueden cambiar. Para revisar y aprobar, el conteo debe estar cerrado.</span></div>`}
       <div class="page-head">
         <div>
-          <span class="kicker">${[t.Doc, esc(current.sucursal || 'Sucursal'), current.fechaSistema && 'reporte al ' + esc(current.fechaSistema), current.finishedAt ? 'finalizado ' + fmtDate(current.finishedAt) : 'conteo abierto', current.contadoPor && 'contó ' + esc(current.contadoPor), dur, current.reopened && `reabierto ${current.reopened}×`].filter(Boolean).join(' · ')}</span>
+          <span class="kicker">${[t.Doc, esc(current.sucursal || 'Sucursal'), current.fechaSistema && esc(fechaDoc(current)), current.finishedAt ? 'finalizado ' + fmtDate(current.finishedAt) : 'conteo abierto', current.contadoPor && 'contó ' + esc(current.contadoPor), dur, current.reopened && `reabierto ${current.reopened}×`].filter(Boolean).join(' · ')}</span>
           <h2 class="page-title">${current.tipo === 'inventario' ? 'Reporte de desviaciones' : 'Diferencias del pedido'}</h2>
         </div>
         ${current.verifiedAt ? `<span class="pill ok big-pill">${ic('check')} Aprobado por ${esc(current.verifiedBy || 'QF')} · ${fmtDate(current.verifiedAt)}</span>` : ''}
@@ -2708,7 +2710,7 @@
     const ws = XLSX.utils.json_to_sheet(exportRows());
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Diferencias');
-    const info = [[T(current).Doc, safeCell(current.nombre)], ['Sucursal', current.sucursal || ''], ...(current.fechaSistema ? [['Reporte al', current.fechaSistema]] : []), ['Contado por', current.contadoPor || ''],
+    const info = [[T(current).Doc, safeCell(current.nombre)], ['Sucursal', current.sucursal || ''], ...(current.fechaSistema ? [[current.tipo === 'inventario' ? 'Reporte al' : current.guia ? 'Guía del' : 'Fecha', current.fechaSistema]] : []), ...(current.guia ? [['Guía de despacho', current.guia]] : []), ['Contado por', current.contadoPor || ''],
       ['Inicio conteo', current.startedAt ? fmtDate(current.startedAt) : ''], ['Cierre', current.finishedAt ? fmtDate(current.finishedAt) : ''],
       ...((pr) => [['Inicio del ' + T(current).doc, pr.h.inicio ? fmtDate(pr.h.inicio) : ''], ['Término', pr.h.aprobado ? fmtDate(pr.h.aprobado) : ''],
         ['Observación general del cierre', safeCell(current.obsCierre || '')]])(tiemposProceso(current)),

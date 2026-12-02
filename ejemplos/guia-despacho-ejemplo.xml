@@ -8,7 +8,7 @@
           <IdDoc>
             <TipoDTE>52</TipoDTE>
             <Folio>999901</Folio>
-            <FchEmis>2026-12-01</FchEmis>
+            <FchEmis>2026-11-17</FchEmis>
             <IndTraslado>5</IndTraslado>
           </IdDoc>
           <Emisor>
@@ -110,7 +110,7 @@
           <NroLinRef>1</NroLinRef>
           <TpoDocRef>802</TpoDocRef>
           <FolioRef>30100001</FolioRef>
-          <FchRef>2026-12-01</FchRef>
+          <FchRef>2026-11-17</FchRef>
         </Referencia>
       </Documento>
     </DTE>
