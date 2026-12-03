@@ -2,6 +2,27 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 03-12-2026 · Revisión completa: más formatos, sección de usuarios y prueba de punta a punta
+
+- **Pedido desde el PDF de la guía de despacho** (el que entrega Acepta): se sube con "Subir archivo" y se lee igual que el XML (folio, sucursal, productos, lote, vencimiento, precio). La segunda copia "CEDIBLE" se ignora para no duplicar cantidades. Con 2 guías reales, el PDF dio exactamente lo mismo que el XML.
+- **Inventario desde Word (.docx) y XML**, además de PDF de SPOS y Excel/CSV.
+  - Word: toma la tabla con Código, Nombre y Cantidad, y la sucursal y fecha del encabezado.
+  - XML: una etiqueta por producto (`<Producto><Codigo>…`) o la "Hoja de cálculo XML 2003" de Excel. Si se sube una guía de despacho como inventario, la app avisa que va en "Nuevo pedido".
+- **Sección Usuarios más visible:**
+  - Botón **Usuarios** en el inicio del administrador.
+  - Tarjetas para crear **QF (Químico Farmacéutico)**, **Auxiliar de farmacia** y **Administrador**, con el rol ya elegido y cuántos hay de cada uno.
+- **Corrección:** al cerrar sesión, la pantalla de inicio de sesión ponía el cursor en "Usuario" con un pequeño retraso. Si alguien ya estaba escribiendo la contraseña, el texto quedaba en el campo equivocado. Ahora no le quita el cursor a quien ya escribe.
+- Nuevos ejemplos ficticios: `guia-despacho-ejemplo.pdf` (generado con `servidor/tests/guia_pdf.py`), `inventario-ejemplo.docx` e `inventario-ejemplo.xml`.
+- **Nueva prueba completa** `servidor/tests/navegador_completo.js`, que corre con y sin servidor. Cubre:
+  - usuarios de los 3 roles y sus validaciones;
+  - pedido por XML, PDF y Excel, sin guías duplicadas;
+  - inventario en PDF, Excel, Word y XML;
+  - conteo a ciegas, con un control de que el navegador del auxiliar nunca recibe cantidades ni precios;
+  - revisión de la QF (corregida, confirmadas y al azar), bloqueo de la aprobación con pendientes, aprobación y Excel;
+  - recepción con lote correcto y lote distinto;
+  - aislamiento entre sucursales y bitácora íntegra.
+  - Resultado: **58 de 58 con servidor y 54 de 54 sin servidor**. Además: API 94 de 94, auditoría 23 de 23, guía, mapa y AR sin fallas.
+
 ## 02-12-2026 · Pedidos desde la guía de despacho electrónica
 
 - **Nuevo pedido → Guía de despacho:** se pega el **enlace de Acepta** de la guía (DTE tipo 52) o la **lista de guías** copiada del portal (con encabezados: folio, uri, cdgintrecep…). Con una lista se crea **un pedido por guía**, cada uno para su sucursal.

@@ -34,12 +34,12 @@ mapa-worker.js    Hilo aparte donde corren OpenCV.js y mapa.js (OpenCV necesita 
 ar.js             Modo AR (beta, WebXR immersive-ar + hit-test + camera-access, Android/ARCore): cajas ubicadas en el plano del rack en metros
 vendor/opencv/    OpenCV.js 4.12.0 (~11 MB, Apache 2.0), solo para el mapa del rack. Ver vendor/opencv/LEEME.md
 gs1.js            Lee GTIN, lote (10) y vencimiento (17) de códigos DataMatrix / GS1-128
-importar.js       Lee Word, PDF, fotos (OCR) y el reporte de inventario en PDF
+importar.js       Lee Word, PDF, fotos (OCR), el reporte de inventario (PDF de SPOS) y la guía de despacho (XML: parseGuiaDTE; PDF: parseGuiaPDF, ignora la copia CEDIBLE); rowsFromXml para inventarios en XML
 sw.js             Service worker (funciona sin internet). Subir CACHE ('revision-vN') en cada cambio de archivos estáticos
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (94 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js y navegador_guia.js (Playwright), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (94 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -88,6 +88,7 @@ bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de prueb
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
 BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (94 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
+bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js   # todo el proceso (también con BASE=http://127.0.0.1:8765, sin servidor)
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA
 python3 -m http.server 8765                           # modo sin servidor
 ```

@@ -102,9 +102,29 @@
     <section id="view-users" class="view" hidden>
       <div class="page-head">
         <div><span class="kicker">Administración</span><h2 class="page-title">Usuarios</h2></div>
-        <div class="actions"><button class="btn primary" id="btnNewUser"><svg class="ic"><use href="#i-plus"/></svg> Nuevo usuario</button></div>
+        <div class="actions"><button class="btn" id="btnNewUser"><svg class="ic"><use href="#i-plus"/></svg> Nuevo usuario</button></div>
       </div>
-      <p class="muted small"><b>Administrador:</b> configura el sistema (usuarios, maestro y costos) y carga los pedidos. <b>QF:</b> carga el inventario desde el PDF de SPOS, revisa el reporte de desviaciones (ABC) y aprueba. <b>Auxiliar:</b> solo digita cantidades, sin ver totales ni si coinciden.</p>
+      <div class="roles-grid" id="rolesGrid">
+        <div class="card pad role-card">
+          <h3 class="card-title">Químico Farmacéutico (QF)</h3>
+          <p class="small muted">Carga el inventario de su sucursal desde el reporte de SPOS, revisa cada diferencia, hace la revisión al azar y aprueba.</p>
+          <p class="small"><b data-rolecount="qf">0</b> creados</p>
+          <button class="btn primary" data-newrole="qf"><svg class="ic"><use href="#i-plus"/></svg> Nueva QF</button>
+        </div>
+        <div class="card pad role-card">
+          <h3 class="card-title">Auxiliar de farmacia</h3>
+          <p class="small muted">Solo cuenta: escanea o digita cantidades, sin ver lo que dice el sistema ni si coincide.</p>
+          <p class="small"><b data-rolecount="auxiliar">0</b> creados</p>
+          <button class="btn primary" data-newrole="auxiliar"><svg class="ic"><use href="#i-plus"/></svg> Nuevo auxiliar</button>
+        </div>
+        <div class="card pad role-card">
+          <h3 class="card-title">Administrador</h3>
+          <p class="small muted">Configura el sistema: usuarios, maestro de productos, ajustes del conteo, y carga los pedidos desde la guía de despacho.</p>
+          <p class="small"><b data-rolecount="admin">0</b> creados</p>
+          <button class="btn primary" data-newrole="admin"><svg class="ic"><use href="#i-plus"/></svg> Nuevo administrador</button>
+        </div>
+      </div>
+      <p class="muted small">La QF y el auxiliar tienen una <b>sucursal</b> (por ejemplo <b>CL0109 CERRO NAVIA</b>, con el mismo código de la guía de despacho): solo ven los documentos de esa sucursal. El administrador ve todo.</p>
       <div class="card" id="usersList"></div>
       <p class="small muted local-only">Los usuarios se guardan en este equipo. Para usarlos en otra tablet, usa <b>Exportar configuración</b> en el menú de usuario e impórtala allá.</p>
     </section>
@@ -137,10 +157,10 @@
       </div>
       <div class="card pad">
         <h3 class="card-title">Reporte de inventario de SPOS</h3>
-        <p class="muted">Descarga desde <b>SPOS</b> el reporte de inventario de la sucursal en <b>PDF</b> y súbelo aquí (también sirve en Excel). La app toma la sucursal, la fecha y, por cada producto, el código, el nombre, la categoría y la cantidad del sistema. El auxiliar no verá esas cantidades.</p>
+        <p class="muted">Descarga desde <b>SPOS</b> el reporte de inventario de la sucursal en <b>PDF</b> y súbelo aquí (también sirve en Excel, Word o XML). La app toma la sucursal, la fecha y, por cada producto, el código, el nombre, la categoría y la cantidad del sistema. El auxiliar no verá esas cantidades.</p>
         <div class="actions">
           <label class="btn primary" tabindex="0" role="button"><svg class="ic"><use href="#i-upload"/></svg> Subir reporte
-            <input type="file" id="fileInventory" accept=".pdf,.xlsx,.xls,.csv,application/pdf" hidden></label>
+            <input type="file" id="fileInventory" accept=".pdf,.xlsx,.xls,.csv,.docx,.xml,text/xml,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
         </div>
         <div id="invStatus" class="load-status" hidden></div>
       </div>
@@ -187,6 +207,7 @@
             <svg class="ic"><use href="#i-folder"/></svg> Abrir pedido recibido
             <input type="file" id="fileOpenOrder" accept=".json,.pedido" hidden>
           </label>
+          <button class="btn admin-only" id="btnHomeUsers"><svg class="ic"><use href="#i-users"/></svg> Usuarios</button>
           <button class="btn staff-only" id="btnNewInventory"><svg class="ic"><use href="#i-clipboard-check"/></svg> Nuevo inventario</button>
           <button class="btn primary admin-only" id="btnNewOrder"><svg class="ic"><use href="#i-plus"/></svg> Nuevo pedido</button>
         </div>
@@ -218,7 +239,7 @@
 
       <div class="card pad">
         <h3 class="card-title">Productos</h3>
-        <p class="muted">Lo más rápido: la <b>guía de despacho electrónica</b> (pega su enlace de Acepta o sube su XML): trae productos, lotes, vencimientos y la sucursal. También sirve <b>Excel, CSV, Word o PDF</b>, o una <b>foto de la hoja</b>. Columnas que se reconocen: <b>código</b> de barras, <b>producto</b>, <b>lote</b>, <b>precio</b>, <b>cantidad</b> y, si quieres, <b>vencimiento</b>.</p>
+        <p class="muted">Lo más rápido: la <b>guía de despacho electrónica</b> (pega su enlace de Acepta o sube su XML o PDF): trae productos, lotes, vencimientos y la sucursal. También sirve <b>Excel, CSV, Word o PDF</b>, o una <b>foto de la hoja</b>. Columnas que se reconocen: <b>código</b> de barras, <b>producto</b>, <b>lote</b>, <b>precio</b>, <b>cantidad</b> y, si quieres, <b>vencimiento</b>.</p>
         <div class="actions">
           <label class="btn primary" tabindex="0" role="button">
             <svg class="ic"><use href="#i-upload"/></svg> Subir archivo
@@ -233,7 +254,7 @@
           <button class="btn" id="btnTemplate" type="button"><svg class="ic"><use href="#i-download"/></svg> Plantilla Excel</button>
         </div>
 
-        <p class="small muted hint">Formatos: guía de despacho (XML), Excel (.xlsx, .xls), CSV, Word (.docx) y PDF. Con fotos, revisa lo leído antes de guardar.</p>
+        <p class="small muted hint">Formatos: guía de despacho (XML o PDF de Acepta), Excel (.xlsx, .xls), CSV, Word (.docx) y PDF. Con fotos, revisa lo leído antes de guardar.</p>
         <div id="loadStatus" class="load-status" hidden></div>
 
         <div id="pasteBox" hidden>

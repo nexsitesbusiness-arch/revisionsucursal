@@ -44,6 +44,29 @@
   }
 
   // ---------- PDF ----------
+  // Por página (lista de páginas, cada una con sus filas): para documentos que traen una copia repetida (guía "cedible").
+  async function fromPdfPages(file) {
+    await loadScript(LIBS.pdfjs);
+    const pdfjs = global.pdfjsLib;
+    pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const pages = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const { items } = await page.getTextContent();
+      const words = items.filter((it) => it.str && it.str.trim()).map((it) => ({
+        t: it.str, x0: it.transform[4], x1: it.transform[4] + (it.width || 0), y: it.transform[5], h: Math.abs(it.transform[3]) || 10,
+      }));
+      words.sort((a, b) => b.y - a.y || a.x0 - b.x0);
+      const lines = []; let cur = null;
+      for (const w of words) {
+        if (!cur || Math.abs(cur.y - w.y) > Math.max(3, w.h * 0.4)) { cur = { y: w.y, words: [] }; lines.push(cur); }
+        cur.words.push(w);
+      }
+      pages.push(toCells(lines.map((l) => l.words.sort((a, b) => a.x0 - b.x0))));
+    }
+    return pages;
+  }
   async function fromPdf(file) {
     await loadScript(LIBS.pdfjs);
     const pdfjs = global.pdfjsLib;
@@ -366,6 +389,39 @@
     };
   }
   const num0 = (t) => +t || 0;
+  // Guía de despacho en PDF (la que entrega Acepta): mismas columnas que el XML. La segunda copia ("CEDIBLE")
+  // repite las filas: se ignora para no contar dos veces.
+  const esGuiaPDF = (pages) => pages.some((pg) => pg.some((cs) => /GU[IÍ]A\s+DE\s+DESPACHO/i.test(cs.map((c) => c.t).join(' '))));
+  function parseGuiaPDF(pages) {
+    const txt = (cs) => cs.map((c) => c.t.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ');
+    let folio = '', sucursal = '', fecha = '', origen = '', referencia = '', montoTotal = 0;
+    const items = []; let primera = null;
+    const RE = /^(\d{6,12})\s+([A-Z0-9]{2,15})\s+(.+?)\s+(\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+)?\s+(\S+)\s+(\d{2})\.(\d{2})\.(\d{4})\s+([\d.]+)(?:\s+[\d.,]+%?)?\s+([\d.]+)$/;
+    const n = (t) => +String(t).replace(/\./g, '').replace(',', '.') || 0;
+    for (const pg of pages) {
+      const lines = pg.map(txt);
+      if (lines.some((l) => /CEDIBLE/i.test(l))) continue; // copia para el transportista
+      const filas = [];
+      for (const l of lines) {
+        let m;
+        if (!folio && (m = l.match(/N[º°o]\.?\s*(\d{3,12})\b/))) folio = m[1];
+        if (!sucursal && (m = l.match(/CLIENTE\s*N[º°o]?\s*:?\s*([A-Z]{2}\d{3,})/i))) sucursal = m[1].toUpperCase();
+        if (!origen && (m = l.match(/Sucursal:\s*([A-Z0-9]+)/i))) origen = m[1];
+        if (!referencia && (m = l.match(/Entrega:\s*(\d+)/i))) referencia = m[1];
+        if (!fecha && (m = l.match(/\b(\d{2})\/(\d{2})\/(\d{4})\b/))) fecha = `${m[1]}-${m[2]}-${m[3]}`;
+        if ((m = l.match(/^TOTAL\s*:?\s*([\d.]+)$/i))) montoTotal = n(m[1]);
+        if ((m = l.match(RE))) filas.push(m);
+      }
+      if (!filas.length) continue;
+      if (primera !== null && filas[0][0] === primera) break; // empezó otra copia del documento
+      if (primera === null) primera = filas[0][0];
+      for (const m of filas) {
+        items.push({ sku: m[2], producto: m[3].trim(), cantidad: n(m[4]), lote: m[5], precio: n(m[9]), unidad: '',
+          vencimiento: +m[8] <= 2100 ? `${m[8]}-${m[7]}-${m[6]}` : '' });
+      }
+    }
+    return { folio, fecha, sucursal, origen, referencia, montoTotal, items };
+  }
   // Lista de guías copiada del portal (una fila por documento, separada por tabuladores, con encabezados
   // folio, uri y cdgintrecep), o enlaces sueltos, uno por línea. Devuelve [{folio, url, sucursal, fecha, monto}].
   function parseListaGuias(text) {
@@ -381,5 +437,59 @@
     return lines.map((l) => (l.match(/https?:\/\/[^\s"']+/) || [])[0]).filter(Boolean).map((url) => ({ folio: '', url, sucursal: '', fecha: '', monto: 0 }));
   }
 
-  global.Importar = { fromWord, fromPdf, fromImage, alignToHeader, looseItems, loadScript, prepareImage, parseExistencias, parseGuiaDTE, parseListaGuias };
+  // ---------- Tabla desde un XML cualquiera (inventario exportado por otro sistema) ----------
+  // Sirve para la "Hoja de cálculo XML 2003" de Excel (Workbook/Worksheet/Table/Row/Cell) y para XML con una
+  // etiqueta que se repite por producto (<Producto><Codigo>…</Codigo><Nombre>…</Nombre><Cantidad>…</Cantidad></Producto>).
+  // Devuelve { rows } con la primera fila de encabezados (nombres de etiqueta o atributo) y { sucursal, fecha } si vienen.
+  function rowsFromXml(xmlText) {
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('El archivo no es un XML válido.');
+    if (doc.getElementsByTagName('TipoDTE').length) throw new Error('Este XML es una guía de despacho: se carga en "Nuevo pedido", no como inventario.');
+    const local = (e) => (e.localName || e.nodeName).toLowerCase();
+    const all = [...doc.getElementsByTagName('*')];
+    // Excel XML 2003
+    const xRows = all.filter((e) => local(e) === 'row' && e.parentNode && local(e.parentNode) === 'table');
+    if (xRows.length) {
+      const rows = xRows.map((r) => {
+        const out = []; let k = 0;
+        for (const c of [...r.children].filter((x) => local(x) === 'cell')) {
+          const idx = c.getAttribute('ss:Index') || c.getAttributeNS('urn:schemas-microsoft-com:office:spreadsheet', 'Index');
+          if (idx) k = +idx - 1;
+          out[k++] = c.textContent.trim();
+        }
+        return [...out].map((v) => v ?? '');
+      });
+      return { rows, sucursal: '', fecha: '' };
+    }
+    // Etiqueta que más se repite con hijos de texto o atributos = una fila por producto.
+    const cand = new Map();
+    for (const e of all) {
+      const hijos = [...e.children];
+      const simple = hijos.length >= 2 && hijos.every((h) => !h.children.length);
+      if (!simple && e.attributes.length < 2) continue;
+      const k = local(e) + '|' + (e.parentNode ? local(e.parentNode) : '');
+      cand.set(k, (cand.get(k) || []).concat([e]));
+    }
+    let filas = [];
+    for (const v of cand.values()) if (v.length > filas.length) filas = v;
+    if (filas.length < 1) throw new Error('No encontré una lista de productos en el XML.');
+    const cols = [];
+    const campos = (e) => [...[...e.attributes].map((a) => [a.name, a.value]), ...[...e.children].map((h) => [local(h), h.textContent.trim()])];
+    for (const e of filas) for (const [k] of campos(e)) if (!cols.includes(k)) cols.push(k);
+    const rows = [cols, ...filas.map((e) => { const m = new Map(campos(e)); return cols.map((c) => m.get(c) ?? ''); })];
+    // Sucursal y fecha: atributos o etiquetas con ese nombre fuera de las filas.
+    const meta = (re) => {
+      for (const e of all) {
+        if (filas.includes(e) || filas.some((f) => f.contains(e))) continue;
+        for (const a of e.attributes) if (re.test(a.name)) return a.value.trim();
+        if (re.test(local(e)) && !e.children.length) return e.textContent.trim();
+      }
+      return '';
+    };
+    const f = meta(/^fecha|^date/i).match(/(\d{4})-(\d{2})-(\d{2})|(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+    const fecha = !f ? '' : f[1] ? `${f[3]}-${f[2]}-${f[1]}` : `${f[4].padStart(2, '0')}-${f[5].padStart(2, '0')}-${f[6]}`;
+    return { rows, sucursal: meta(/^sucursal|^local$|^tienda/i), fecha };
+  }
+
+  global.Importar = { fromWord, fromPdf, fromImage, alignToHeader, looseItems, loadScript, prepareImage, parseExistencias, parseGuiaDTE, parseListaGuias, fromPdfPages, esGuiaPDF, parseGuiaPDF, rowsFromXml };
 })(window);

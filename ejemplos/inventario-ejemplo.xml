@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Inventario de EJEMPLO (datos ficticios): una etiqueta <Producto> por línea. -->
+<Inventario sucursal="CL0099 CENTRO" fecha="2026-11-16">
+  <Producto><Codigo>100990</Codigo><Nombre>CEFALMIN COMPRIMIDOS X20</Nombre><Categoria>MEDICAMENTOS</Categoria><Cantidad>24</Cantidad></Producto>
+  <Producto><Codigo>100995</Codigo><Nombre>NAPROXENO COMPRIMIDOS</Nombre><Categoria>MEDICAMENTOS</Categoria><Cantidad>15</Cantidad></Producto>
+  <Producto><Codigo>100871</Codigo><Nombre>ATORVASTATINA 20 MG X30 COMP</Nombre><Categoria>MEDICAMENTOS</Categoria><Cantidad>12</Cantidad></Producto>
+  <Producto><Codigo>100872</Codigo><Nombre>LOSARTAN 50 MG X30 COMP</Nombre><Categoria>MEDICAMENTOS</Categoria><Cantidad>25</Cantidad></Producto>
+  <Producto><Codigo>101302</Codigo><Nombre>PARACETAMOL 500 MG X16 COMP</Nombre><Categoria>MEDICAMENTOS</Categoria><Cantidad>30</Cantidad></Producto>
+  <Producto><Codigo>100246</Codigo><Nombre>ENOXAPARINA 40 MG JERINGA X2</Nombre><Categoria>REFRIGERADOS</Categoria><Cantidad>8</Cantidad></Producto>
+  <Producto><Codigo>100245</Codigo><Nombre>INSULINA GLARGINA 100 UI/ML LAPICERA</Nombre><Categoria>REFRIGERADOS</Categoria><Cantidad>6</Cantidad></Producto>
+  <Producto><Codigo>101455</Codigo><Nombre>OMEPRAZOL 20 MG X28 CAPS</Nombre><Categoria>DIGESTIVO</Categoria><Cantidad>10</Cantidad></Producto>
+  <Producto><Codigo>102010</Codigo><Nombre>VITAMINA C 1 G X10 EFERV</Nombre><Categoria>SUPLEMENTOS</Categoria><Cantidad>22</Cantidad></Producto>
+  <Producto><Codigo>103001</Codigo><Nombre>ALCOHOL GEL 250 ML</Nombre><Categoria>CUIDADO PERSONAL</Categoria><Cantidad>35</Cantidad></Producto>
+</Inventario>

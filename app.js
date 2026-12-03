@@ -749,7 +749,9 @@
       items = bestFromTables(w.tables);
       if (!items.length) { items = Importar.looseItems(w.lines); exact = false; }
     } else if (/\.pdf$/.test(name)) {
-      ({ items, exact } = fromCellLines(await Importar.fromPdf(f)));
+      const pages = await Importar.fromPdfPages(f);
+      if (Importar.esGuiaPDF(pages)) return cargarGuia(Importar.parseGuiaPDF(pages), f.name);
+      ({ items, exact } = fromCellLines(pages.flat()));
     } else if (isPhoto || (f.type || '').startsWith('image/')) {
       setLoadStatus('Preparando el lector de fotos (la primera vez tarda un poco)…', 'busy');
       const lines = await Importar.fromImage(f, (p) => setLoadStatus(`Leyendo la foto… ${p}%`, 'busy'));
@@ -784,8 +786,10 @@
         cantidad: i.cantidad, precio: i.precio, ...(cat && cat.grupo ? { categoria: cat.grupo } : {}), ...(cat ? {} : { fueraCatalogo: true }) };
     });
   }
-  function cargarGuia(xml, origen) {
-    const g = Importar.parseGuiaDTE(xml);
+  // `fuente` = el XML (texto) o la guía ya leída desde su PDF.
+  function cargarGuia(fuente, origen) {
+    const g = typeof fuente === 'string' ? Importar.parseGuiaDTE(fuente) : fuente;
+    if (!g.folio) throw new Error('No encontré el número (folio) de la guía de despacho.');
     if (!g.items.length) throw new Error('La guía no trae productos.');
     const dup = guiaYaCargada(g.folio);
     draft = []; guiaInfo = { folio: g.folio, fecha: g.fecha, referencia: g.referencia };
@@ -2851,7 +2855,8 @@
     $('#loginDemo').innerHTML = `<span class="demo-title">Entrar con un toque (demo)</span>
       <span class="demo-btns">${DEMO_USERS.map(([nombre, usuario, , rol]) => `<button type="button" class="btn ${rol === 'auxiliar' ? 'primary' : ''}" data-demo="${usuario}">${ic(rol === 'admin' ? 'shield' : rol === 'qf' ? 'check' : 'scan')} ${esc(nombre)}</button>`).join('')}</span>
       <span class="small muted">Trae un inventario y un pedido de ejemplo listos para contar.</span>`;
-    setTimeout(() => (setup ? $('#setupNombre') : $('#loginUser')).focus(), 50);
+    // Pone el cursor en el primer campo, salvo que la persona ya esté escribiendo en otro (no le quita el cursor).
+    setTimeout(() => { const a = document.activeElement; if (!a || a === document.body || !$('#loginForm').contains(a)) (setup ? $('#setupNombre') : $('#loginUser')).focus(); }, 50);
   }
   function loginError(msg) { const e = $('#loginError'); e.textContent = msg; e.hidden = false; }
 
@@ -3059,6 +3064,7 @@
       catch (e) { return info('No se pudo cargar', esc(e.message)); }
     }
     show('users', 'Usuarios');
+    document.querySelectorAll('[data-rolecount]').forEach((el) => { el.textContent = users.filter((u) => (u.rol === 'sucursal' ? 'auxiliar' : u.rol) === el.dataset.rolecount).length; });
     $('#usersList').innerHTML = `<div class="table-wrap"><table>
       <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Sucursal</th><th></th></tr></thead>
       <tbody>${users.map((u) => `<tr data-uid="${u.id}">
@@ -3074,6 +3080,8 @@
         </div></td></tr>`).join('')}</tbody></table></div>`;
   }
   $('#btnNewUser').onclick = () => editUser(null);
+  $('#btnHomeUsers').onclick = () => renderUsers();
+  document.querySelectorAll('[data-newrole]').forEach((b) => { b.onclick = () => editUser(null, b.dataset.newrole); });
   $('#usersList').addEventListener('click', (e) => {
     const b = e.target.closest('[data-uact]');
     if (!b) return;
@@ -3084,16 +3092,18 @@
     else if (b.dataset.uact === 'data') exportUserData(u);
     else if (b.dataset.uact === 'del') deleteUser(u);
   });
-  async function editUser(u) {
-    const r = await ask({ title: u ? 'Editar usuario' : 'Nuevo usuario',
+  async function editUser(u, rolNuevo = 'auxiliar') {
+    const rolSel = u ? (u.rol === 'sucursal' ? 'auxiliar' : u.rol) : rolNuevo;
+    const titulo = u ? 'Editar usuario' : { qf: 'Nueva QF (Químico Farmacéutico)', auxiliar: 'Nuevo auxiliar de farmacia', admin: 'Nuevo administrador' }[rolNuevo] || 'Nuevo usuario';
+    const r = await ask({ title: titulo,
       html: `<label>Nombre completo<input name="nombre" value="${esc(u ? u.nombre : '')}"></label>
         <label>Usuario (para entrar)<input name="usuario" value="${esc(u ? u.usuario : '')}" autocapitalize="none" spellcheck="false"></label>
         <label>Rol<select name="rol">
-          <option value="auxiliar" ${!u || u.rol === 'auxiliar' ? 'selected' : ''}>Auxiliar: solo digita cantidades</option>
-          <option value="qf" ${u && u.rol === 'qf' ? 'selected' : ''}>QF: carga el inventario, revisa y aprueba</option>
-          <option value="admin" ${u && u.rol === 'admin' ? 'selected' : ''}>Administrador: configura y carga pedidos</option></select></label>
+          <option value="auxiliar" ${rolSel === 'auxiliar' ? 'selected' : ''}>Auxiliar de farmacia: solo digita cantidades</option>
+          <option value="qf" ${rolSel === 'qf' ? 'selected' : ''}>QF (Químico Farmacéutico): carga el inventario, revisa y aprueba</option>
+          <option value="admin" ${rolSel === 'admin' ? 'selected' : ''}>Administrador: configura y carga pedidos</option></select></label>
         <label>Sucursal${SERVER ? ' (obligatoria para QF y auxiliar)' : ' (opcional)'}<input name="sucursal" value="${esc(u ? u.sucursal : '')}" placeholder="Ej: CL0099 CENTRO"></label>
-        ${u ? '' : '<label>Contraseña inicial<input name="pass" type="password" autocomplete="new-password"></label>'}`,
+        ${u ? '' : '<label>Contraseña inicial<input name="pass" type="password" autocomplete="new-password"></label><p class="small muted">Mínimo 6 caracteres; no se aceptan claves comunes como 123456. La persona puede cambiarla después en Mi cuenta.</p>'}`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
     if (r.value !== 'ok') return;
     const f = r.fields;
@@ -3365,6 +3375,30 @@
     }
     return { sucursal: '', fecha: '', items };
   }
+  // Reporte de inventario: PDF de SPOS, Excel/CSV, Word (.docx, tabla o texto) o XML.
+  async function leerInventario(f) {
+    const name = f.name.toLowerCase();
+    if (/\.pdf$/.test(name)) return Importar.parseExistencias(await Importar.fromPdf(f));
+    if (/\.docx?$/.test(name)) {
+      const w = await Importar.fromWord(f);
+      // Encabezado del documento: sucursal y fecha, como en el reporte de SPOS.
+      const cab = Importar.parseExistencias(w.lines.map((l) => [{ t: l }]));
+      let mejor = null;
+      for (const t of w.tables) { try { const r = parseInventoryRows(t); if (!mejor || r.items.length > mejor.items.length) mejor = r; } catch (e) { /* tabla sin encabezados */ } }
+      if (mejor && mejor.items.length) return { ...mejor, sucursal: cab.sucursal, fecha: cab.fecha };
+      // Sin tabla: líneas "Código  Nombre  Cantidad" (por ejemplo, el reporte de SPOS copiado a Word).
+      const r = Importar.parseExistencias(w.lines.map((l) => l.split(/\t|\s{2,}/).map((t) => ({ t }))));
+      if (r.items.length) return r;
+      throw new Error('No encontré la tabla de productos en el Word (columnas Código, Nombre y Cantidad).');
+    }
+    if (/\.xml$/.test(name)) {
+      const buf = await f.arrayBuffer();
+      const enc = /encoding="ISO-8859-1"/i.test(new TextDecoder('latin1').decode(buf.slice(0, 200))) ? 'latin1' : 'utf-8';
+      const x = Importar.rowsFromXml(new TextDecoder(enc).decode(buf));
+      return { ...parseInventoryRows(x.rows), sucursal: x.sucursal, fecha: x.fecha };
+    }
+    return parseInventoryRows(await readSheetRows(f));
+  }
   $('#fileInventory').onchange = async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -3374,7 +3408,7 @@
     st.innerHTML = `<span class="spinner"></span><span>Leyendo ${esc(f.name)}…</span>`;
     try {
       if (tooBig(f)) throw new Error(`El archivo pesa más de ${MAX_MB} MB. Revisa que sea el correcto.`);
-      const rep = /\.pdf$/i.test(f.name) ? Importar.parseExistencias(await Importar.fromPdf(f)) : parseInventoryRows(await readSheetRows(f));
+      const rep = await leerInventario(f);
       if (!rep.items.length) throw new Error('No encontré productos en el reporte. Revisa que sea el reporte de inventario de SPOS.');
       // Completa el código de barras con el maestro.
       for (const it of rep.items) {

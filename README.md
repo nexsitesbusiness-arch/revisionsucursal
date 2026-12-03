@@ -62,6 +62,8 @@ Para probar sin datos reales. Cefalmin (**7800038041210**) y Naproxeno (**780000
 | `inventario-ejemplo-spos.pdf` | Reporte de inventario con el formato de SPOS, sucursal CL0099 CENTRO (Nuevo inventario, como QF). |
 | `inventario-ejemplo.xlsx` | El mismo inventario en Excel. |
 | `pedido-ejemplo.xlsx` / `.csv` | Pedido que llega: código, producto, lote, precio, cantidad y vencimiento (Nuevo pedido). |
+| `guia-despacho-ejemplo.xml` / `.pdf` | Guía de despacho electrónica ficticia (XML y PDF como los de Acepta) para Nuevo pedido. |
+| `inventario-ejemplo.docx` / `.xml` | El mismo inventario en Word y XML (Nuevo inventario). |
 | `codigos-para-imprimir.pdf` | Hoja A4 con el EAN-13 de cada producto y un DataMatrix GS1 de Cefalmin (lote CF2411, vence 31-01-2027) para probar la cámara. |
 
 Para probar solo la cámara, sin usuarios: `prueba-camara.html` (dice al tiro si leyó Cefalmin o Naproxeno y en cuánto tiempo).
