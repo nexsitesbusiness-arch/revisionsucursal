@@ -564,3 +564,16 @@ table.log td:nth-child(6) { min-width: 180px; }
 .roles-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .role-card { display: flex; flex-direction: column; gap: 6px; }
 .role-card .btn { align-self: flex-start; margin-top: auto; }
+
+/* Colores para la caja dividida (recepción) */
+.item.con-color { box-shadow: inset 6px 0 0 var(--grp); }
+.grp-chip { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; vertical-align: 1px; }
+.color-banner { position: fixed; left: 50%; top: 72px; transform: translateX(-50%); z-index: 1200; min-width: min(560px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  border-radius: 16px; padding: 18px 24px; display: flex; flex-direction: column; align-items: center; gap: 4px; box-shadow: 0 14px 40px rgba(15, 28, 51, .35); text-align: center; pointer-events: none; }
+.color-banner b { font-size: clamp(34px, 8vw, 56px); line-height: 1; letter-spacing: .06em; }
+.color-banner span { font-size: 16px; font-weight: 500; }
+.grp-sum { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 10px; }
+.grp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; font-size: 14px; }
+.grp-sum ul { list-style: none; margin: 0; padding: 4px 12px 8px; }
+.grp-sum li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 14px; border-bottom: 1px dashed var(--border); }
+.grp-sum li:last-child { border-bottom: 0; }

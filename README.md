@@ -30,6 +30,15 @@ App web para revisar el pedido que llega a la sucursal sin buscar producto por p
 
 En **Nuevo pedido → Guía de despacho** se pega el enlace de Acepta de la guía o la lista de guías copiada del portal (se crea un pedido por guía, para su sucursal). También se puede subir el XML ("vista XML" de Acepta). La app toma la sucursal, los productos, las cantidades, los lotes y los vencimientos, y pone el código de barras desde el maestro. Una guía ya cargada no se repite. Ejemplo con datos ficticios: `ejemplos/guia-despacho-ejemplo.xml`.
 
+## Colores para ordenar lo recibido
+
+Al recibir un pedido (o contar un inventario), encender **Colores** en la pantalla de conteo. Cada producto queda en uno de 6 colores: Verde, Amarillo, Morado, Azul, Rojo o Naranjo. Se usa con una caja dividida en 6 de esos colores: al escanear, aparece una franja grande con el color ("AMARILLO · CEFALMIN") y el producto se deja en esa división.
+
+- La app reparte los colores sola y en partes parecidas (con 50 productos, unos 8 o 9 por color).
+- El mismo producto sale siempre del mismo color en los pedidos siguientes. Con servidor, todas las tablets ven los mismos colores.
+- **Resumen por color** muestra qué va en cada división y cuánto se contó.
+- Los colores no significan nada. Son solo para agrupar y ordenar más rápido después.
+
 ## Usuarios e inicio de sesión
 
 - La primera vez la app pide crear el **administrador** (nombre, usuario y contraseña).

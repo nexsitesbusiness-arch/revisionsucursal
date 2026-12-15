@@ -304,6 +304,7 @@
     const [c, d, a] = await Promise.all([api('catalogo.php'), api('documentos.php'), api('ajustes.php').catch(() => null)]);
     catalog = c.catalogo || { items: [] };
     if (a && a.ajustes) { setAjustes(a.ajustes, false); aplicarUsoMapa(); }
+    try { const cm = await api('colores.php'); if (cm && cm.colores) { colorMap = cm.colores; guardarColores(); } } catch (e) { /* sin colores guardados */ }
     catIdx = null;
     db.orders = (d.documentos || []).map(normDoc);
   }
@@ -1270,6 +1271,9 @@
   }
 
   function renderCount() {
+    if (current) aplicarColoresUI();
+    // Al abrir un documento con los colores encendidos, se asignan los que falten (una vez por documento).
+    if (coloresOn && current && coloresDoc !== current.id) { coloresDoc = current.id; asignarColores(current).then(() => { if (current && $('#view-count') && !$('#view-count').hidden) renderCount(); }); }
     const q = normText($('#search').value);
     const onlyPending = $('#onlyPending').checked;
     const cat = $('#catFilter').hidden ? '' : $('#catFilter').value;
@@ -1308,8 +1312,81 @@
     if (idx >= countView.shown) showMoreCount(idx - countView.shown + 1);
   }
 
+  // ---------- Colores (caja dividida) ----------
+  // Al recibir, cada producto va a una división de color de la caja. El sistema reparte los productos parejo
+  // entre los 6 colores y recuerda el color de cada uno para los próximos pedidos (con servidor, para todas las tablets).
+  const COLORES = [
+    { n: 'Verde', c: '#16a34a', t: '#fff' }, { n: 'Amarillo', c: '#facc15', t: '#1f2937' }, { n: 'Morado', c: '#7c3aed', t: '#fff' },
+    { n: 'Azul', c: '#2563eb', t: '#fff' }, { n: 'Rojo', c: '#dc2626', t: '#fff' }, { n: 'Naranjo', c: '#ea580c', t: '#fff' },
+  ];
+  const COLOR_MAP_KEY = 'revision-colores', COLOR_ON_KEY = 'revision-colores-on';
+  let colorMap = loadJSON(COLOR_MAP_KEY, {});
+  let coloresOn = (() => { try { return localStorage.getItem(COLOR_ON_KEY) === '1'; } catch (e) { return false; } })();
+  let coloresDoc = null;
+  // Clave por producto: material, si no código de barras, si no el nombre (solo caracteres que el servidor acepta).
+  const colorKey = (i) => (i.sku ? 'm:' + normCode(i.sku) : i.codigo ? 'c:' + normCode(i.codigo) : 'n:' + normText(i.producto).slice(0, 70)).replace(/[^\p{L}\p{N} :._\-\/]/gu, '_');
+  const colorDe = (i) => { const v = colorMap[colorKey(i)]; return Number.isInteger(v) && COLORES[v] ? COLORES[v] : null; };
+  function guardarColores() { try { localStorage.setItem(COLOR_MAP_KEY, JSON.stringify(colorMap)); } catch (e) { /* sin espacio */ } }
+  // Productos sin color: al color con menos productos de este documento (empate: el primero), en orden alfabético.
+  async function asignarColores(o) {
+    const usados = COLORES.map(() => 0), nuevos = {};
+    const vistos = new Set();
+    for (const i of o.items) { const k = colorKey(i); if (vistos.has(k)) continue; vistos.add(k); const v = colorMap[k]; if (Number.isInteger(v) && usados[v] !== undefined) usados[v]++; }
+    const faltan = [...new Map(o.items.filter((i) => !colorDe(i)).map((i) => [colorKey(i), i])).values()]
+      .sort((a, b) => a.producto.localeCompare(b.producto, 'es'));
+    for (const i of faltan) { const v = usados.indexOf(Math.min(...usados)); nuevos[colorKey(i)] = v; colorMap[colorKey(i)] = v; usados[v]++; }
+    if (!Object.keys(nuevos).length) return;
+    if (SERVER) {
+      try { colorMap = (await api('colores.php', { method: 'POST', body: { nuevos } })).colores || colorMap; }
+      catch (e) { /* sin conexión: quedan en esta tablet y se envían la próxima vez */ }
+    }
+    guardarColores();
+  }
+  let bannerTimer = null;
+  function mostrarColor(item) {
+    if (!coloresOn) return;
+    const col = colorDe(item);
+    if (!col) return;
+    const el = $('#colorBanner');
+    el.style.background = col.c; el.style.color = col.t;
+    el.innerHTML = `<b>${col.n.toUpperCase()}</b><span>${esc(item.producto)}</span>`;
+    el.hidden = false;
+    clearTimeout(bannerTimer); bannerTimer = setTimeout(() => { el.hidden = true; }, 2200);
+  }
+  function aplicarColoresUI() {
+    $('#colorOn').checked = coloresOn;
+    $('#btnColorSum').hidden = !coloresOn;
+  }
+  $('#colorOn').onchange = async () => {
+    coloresOn = $('#colorOn').checked;
+    try { localStorage.setItem(COLOR_ON_KEY, coloresOn ? '1' : '0'); } catch (e) { /* sin espacio */ }
+    aplicarColoresUI();
+    if (coloresOn && current) { await asignarColores(current); coloresDoc = current.id; audit('Activó colores para ordenar', { detalle: `${new Set(current.items.map(colorKey)).size} productos en ${COLORES.length} colores` }); }
+    else if (!coloresOn && current) audit('Apagó colores para ordenar');
+    renderCount();
+  };
+  $('#btnColorSum').onclick = () => {
+    if (!current) return;
+    const grupos = COLORES.map((c) => ({ c, filas: [] }));
+    const vistos = new Map();
+    for (const i of current.items) {
+      const col = colorDe(i); if (!col) continue;
+      const k = colorKey(i), n = qty(i);
+      if (vistos.has(k)) { vistos.get(k).n += n; continue; }
+      const f = { nombre: i.producto, n }; vistos.set(k, f); grupos[COLORES.indexOf(col)].filas.push(f);
+    }
+    const html = grupos.filter((g) => g.filas.length).map((g) => {
+      const filas = g.filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      const total = filas.reduce((s, f) => s + f.n, 0);
+      return `<div class="grp-sum"><div class="grp-head" style="background:${g.c.c};color:${g.c.t}"><b>${g.c.n}</b><span>${filas.length} ${filas.length === 1 ? 'producto' : 'productos'} · ${total} unid. contadas</span></div>
+        <ul>${filas.map((f) => `<li class="${f.n ? '' : 'muted'}"><span>${esc(f.nombre)}</span><b>${f.n || '—'}</b></li>`).join('')}</ul></div>`;
+    }).join('');
+    ask({ title: 'Resumen por color', html: `<p class="small muted">Cada grupo es una división de la caja. "—" = todavía sin contar.</p>${html}`, buttons: [{ label: 'Cerrar', value: '', cls: 'primary' }] });
+  };
+
   function itemHtml(i) {
     const n = qty(i);
+    const col = coloresOn ? colorDe(i) : null;
     const meta = [
       i.sku && `<b class="mono">${esc(i.sku)}</b>`,
       i.codigo && `<span class="mono">${esc(i.codigo)}</span>`,
@@ -1320,9 +1397,9 @@
       // El auxiliar cuenta a ciegas: nunca ve costos.
       i.precio && isStaff() ? `<span class="opt">$ ${fmtMoney(i.precio)}</span>` : '',
     ].filter(Boolean).join('<span class="dot"> · </span>');
-    return `<li class="item ${n ? 'done' : ''}" data-id="${i.id}">
+    return `<li class="item ${n ? 'done' : ''}${col ? ' con-color' : ''}" data-id="${i.id}"${col ? ` style="--grp:${col.c}"` : ''}>
       <span class="st">${ic('check')}</span>
-      <div class="info"><div class="name">${esc(i.producto)}</div><div class="meta">${meta}</div></div>
+      <div class="info"><div class="name">${col ? `<span class="grp-chip" style="background:${col.c};color:${col.t}">${col.n}</span> ` : ''}${esc(i.producto)}</div><div class="meta">${meta}</div></div>
       ${evButton(current, i.id, 'data-act')}
       <div class="stepper">
         <button class="step" data-act="dec" aria-label="Restar">${ic('minus')}</button>
@@ -1424,6 +1501,7 @@
     if (!item) return;
     if (btn.dataset.act === 'evid') return openEvidence(item.id, item.producto + (item.lote ? ' · ' + item.lote : ''), renderCount);
     setCount(item, qty(item) + (btn.dataset.act === 'inc' ? 1 : -1));
+    if (btn.dataset.act === 'inc') mostrarColor(item);
   });
   $('#countList').addEventListener('change', (e) => {
     if (!e.target.classList.contains('qty')) return;
@@ -1631,6 +1709,7 @@
     beep(true);
     const loteOk = scannedLote && target.lote ? ' · lote verificado' : '';
     flash(`${ic('check')}<span>${esc(target.producto)}${target.lote ? ' · ' + esc(target.lote) : ''}${loteOk} — contados <b>${qty(target)}</b></span>`, 'ok');
+    mostrarColor(target);
     if (gs1 && gs1.vencimiento) checkExpiry(target, gs1.vencimiento);
     // Lleva el producto a la vista
     ensureRendered(target.id);

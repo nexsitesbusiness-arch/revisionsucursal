@@ -39,6 +39,13 @@ check "Por defecto el mapa del rack es solo guía" "$(call qf GET ajustes.php >/
 check "Uso del mapa inválido rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"todo"}}')" 400
 check "Admin deja el mapa en guía y cuenta" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"contar"}}')" 200
 check "El auxiliar recibe el uso del mapa" "$(call aux GET ajustes.php >/dev/null; grep -c '"usoMapa":"contar"' "$T/out")" 1
+echo "Colores para ordenar (caja dividida):"
+check "Sin sesión no se leen los colores" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/colores.php")" 401
+check "Auxiliar guarda colores" "$(call aux POST colores.php '{"nuevos":{"m:100":0,"m:200":2,"m:300":9,"m:400":"x","<script>":1}}')" 200
+check "Solo quedan los válidos (color 0 a 5, clave limpia)" "$(grep -o '"m:[0-9]*"' "$T/out" | tr -d '\n')" '"m:100""m:200"'
+check "El primero que asigna gana (no se pisa un color)" "$(call qf POST colores.php '{"nuevos":{"m:100":4,"m:500":5}}' >/dev/null; grep -o '"m:100":[0-9]' "$T/out")" '"m:100":0'
+check "Otra tablet lee los mismos colores" "$(call admin GET colores.php >/dev/null; grep -o '"m:[0-9]*":[0-9]' "$T/out" | tr -d '\n')" '"m:100":0"m:200":2"m:500":5'
+check "Petición con datos malos rechazada" "$(call aux POST colores.php '{"nuevos":[1,2]}')" 400
 check "Auxiliar no puede descargar guías de despacho" "$(call aux POST guia.php '{"url":"https://webdte2612.acepta.com/v01/ABC?k=1"}')" 403
 check "QF no puede descargar guías de despacho" "$(call qf POST guia.php '{"url":"https://webdte2612.acepta.com/v01/ABC?k=1"}')" 403
 check "Guía: enlace de otro sitio rechazado (no consulta sitios ajenos)" "$(call admin POST guia.php '{"url":"https://evil.example.com/v01/ABC"}')" 400

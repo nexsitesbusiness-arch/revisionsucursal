@@ -39,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (94 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (100 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -72,6 +72,7 @@ servidor/tests/   smoke_api.sh (94 pruebas de la API), navegador_auditoria.js, n
 8. **Navegación:** `show()` guarda cada pantalla en el historial (`pushState`) y en `sessionStorage` (`revision-vista`); `irA()` la reabre con el botón atrás o al recargar, revisando permisos.
 9. **Mapa del rack:** el administrador elige en **Ajustes del conteo** su uso (`ajustes.usoMapa`): **Solo guía** (`guia`, por defecto: marca en verde lo ya revisado para no pasar de nuevo y no suma nada; se cuenta con la pistola o el escáner) o **Guía y cuenta** (`contar`: además suma las cajas al terminar). Lo mismo aplica al modo AR. La foto de lejos es el mapa; al pasar la cámara, cada caja se registra en su lugar del mapa (misma clave y mismo lugar = la misma caja). Se cuenta cuando se vio en su lugar en 2 imágenes. Protecciones contra ubicar mal (que provocarían cajas de más): movimiento creíble entre imágenes, búsqueda guiada cerca de la posición prevista, parecido de imagen ≥ 0,8 con el mapa y control por códigos (otro producto ya registrado en ese lugar = ubicación mala, se descarta y se reinicia el seguimiento). Regla: ante la duda, contar de menos, nunca de más. `worker-src` de la CSP permite el hilo; el permiso de eval va solo en la cabecera de `mapa-worker.js` (`_headers`, `apache.conf`).
 10. **Modo AR (beta):** `ar.js` ubica cada código en el plano del rack (rayo de cámara × plano fijado con hit-test). Misma regla de conteo (2 vistas en el mismo lugar). Corrige deriva con cajas ya contadas (búsqueda 3 cm) y, si WebXR avisa pérdida de seguimiento (`reset` o `emulatedPosition`), deja de contar hasta reubicarse con ≥ 3 cajas de ≥ 2 productos distintos. Sin aviso, un salto mayor a ~2,5 cm duplicaría: limitación conocida. Solo Android/ARCore; en iPad se usa el mapa con foto.
+11. **Colores para ordenar (caja dividida):** el interruptor "Colores" del conteo (`#colorOn`, se recuerda por tablet) da a cada producto uno de 6 colores (`COLORES` en app.js) para dejarlo en esa división de una caja. Los colores no significan nada. `asignarColores()` da a los que faltan el color menos usado en ese documento. La clave es `colorKey()`: `m:`material, `c:`código o `n:`nombre. El mapa se guarda en `localStorage` (`revision-colores`) y, con servidor, en `api/colores.php` (clave `colores` de `configuracion`). Ahí gana el primero (`FOR UPDATE`), así un producto no cambia de color entre tablets. Al escanear aparece la franja `#colorBanner`; "Resumen por color" agrupa lo contado. No tiene cantidades del sistema, así que el auxiliar lo puede usar.
 
 ## Zonas peligrosas
 
@@ -86,7 +87,7 @@ servidor/tests/   smoke_api.sh (94 pruebas de la API), navegador_auditoria.js, n
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (94 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (100 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js   # todo el proceso (también con BASE=http://127.0.0.1:8765, sin servidor)
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA

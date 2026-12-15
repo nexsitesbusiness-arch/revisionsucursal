@@ -2,6 +2,20 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 15-12-2026 · Colores para ordenar lo recibido (caja dividida en 6)
+
+- **Interruptor "Colores"** en la pantalla de conteo (pedidos e inventarios). Al encenderlo, la app le da un color a cada producto: Verde, Amarillo, Morado, Azul, Rojo o Naranjo. La idea es tener una caja con 6 divisiones de esos colores e ir dejando cada producto en la suya, para ordenarlo después más rápido.
+  - **El reparto es automático y parejo:** los productos nuevos van al color que tiene menos en ese pedido (con 50 productos quedan unos 8 o 9 por color). Nadie tiene que elegir nada.
+  - **Se recuerda:** el mismo producto (por material; si no hay, por código o nombre) sale siempre del mismo color en los pedidos siguientes. Con servidor, todas las tablets comparten los colores (`api/colores.php`, clave `colores` de `configuracion`). Si dos tablets asignan a la vez, gana la primera, para que un producto nunca cambie de color.
+  - **Al escanear o tocar "+",** aparece arriba una franja grande con el color y el producto (por ejemplo, "AMARILLO · CEFALMIN") durante 2 segundos.
+  - Cada producto de la lista lleva su etiqueta y una barra del color a la izquierda.
+  - **"Resumen por color":** cada división de la caja con sus productos y las unidades contadas.
+- Los colores no significan nada (no son categorías ni alertas). Son solo para agrupar. Encender o apagar el interruptor queda en la bitácora. El interruptor se recuerda en cada tablet.
+- Pruebas nuevas:
+  - 6 en `smoke_api.sh`: sin sesión no se lee, solo se guardan valores válidos, gana el primero, otra tablet lee lo mismo y se rechazan datos malos. Ahora son **100 de 100**.
+  - `servidor/tests/navegador_colores.js`: reparto parejo, franja al escanear, resumen, memoria entre pedidos, dos tablets con servidor y celular. **9 de 9 con servidor y 8 de 8 sin servidor.**
+- Regresión: proceso completo 58 de 58 (con servidor) y 54 de 54 (sin servidor), auditoría y guía sin fallas.
+
 ## 03-12-2026 · Revisión completa: más formatos, sección de usuarios y prueba de punta a punta
 
 - **Pedido desde el PDF de la guía de despacho** (el que entrega Acepta): se sube con "Subir archivo" y se lee igual que el XML (folio, sucursal, productos, lote, vencimiento, precio). La segunda copia "CEDIBLE" se ignora para no duplicar cantidades. Con 2 guías reales, el PDF dio exactamente lo mismo que el XML.
