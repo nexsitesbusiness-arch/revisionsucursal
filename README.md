@@ -30,6 +30,14 @@ App web para revisar el pedido que llega a la sucursal sin buscar producto por p
 
 En **Nuevo pedido → Guía de despacho** se pega el enlace de Acepta de la guía o la lista de guías copiada del portal (se crea un pedido por guía, para su sucursal). También se puede subir el XML ("vista XML" de Acepta). La app toma la sucursal, los productos, las cantidades, los lotes y los vencimientos, y pone el código de barras desde el maestro. Una guía ya cargada no se repite. Ejemplo con datos ficticios: `ejemplos/guia-despacho-ejemplo.xml`.
 
+## Recepción a ciegas
+
+En **Menú → Ajustes del conteo → Recepción de pedidos**, el administrador elige **Con lista** o **A ciegas**.
+
+- **A ciegas**, la guía se sube igual, pero quien recibe no ve qué trae: solo escanea, y la pantalla muestra lo que va escaneando. No avisa si un producto no venía o si el lote es distinto.
+- Al terminar, la QF (y el administrador) ve el detalle completo comparado con la guía: lo que no llegó, lo que faltó, lo que sobró y los lotes distintos.
+- Solo aplica a pedidos; los inventarios siguen igual.
+
 ## Consultar precio
 
 En el inicio, **Consultar precio** (para todos los roles). Se escanea el código de barras con la pistola, la cámara o una foto, o se escribe el código o el nombre. La app muestra el producto y su **precio de venta** en grande, y también lee el DataMatrix de los medicamentos.

@@ -537,11 +537,13 @@
       <thead><tr><th>Documento</th><th>Sucursal</th><th>Avance</th><th>Estado</th><th class="num">Fecha</th></tr></thead>
       <tbody>${db.orders.slice().sort((a, b) => b.creado - a.creado).map((o) => {
         const x = orderStatus(o);
-        const pct = o.finishedAt ? 100 : (nItems(o) ? Math.round((x.counted / nItems(o)) * 100) : 0);
+        // A ciegas, el auxiliar no ve cuántos productos trae la guía.
+        const oculto = !isStaff() && ciegoDoc(o);
+        const pct = o.finishedAt ? 100 : oculto ? 0 : (nItems(o) ? Math.round((x.counted / nItems(o)) * 100) : 0);
         return `<tr class="click" data-id="${o.id}">
-          <td><b>${esc(o.nombre || T(o).Doc)}</b><div class="sub"><span class="pill type">${T(o).Doc}</span> ${nItems(o).toLocaleString('es-CL')} productos${o.contadoPor ? ' · contó ' + esc(o.contadoPor) : ''}</div></td>
+          <td><b>${esc(o.nombre || T(o).Doc)}</b><div class="sub"><span class="pill type">${T(o).Doc}</span> ${oculto ? 'recepción a ciegas' : nItems(o).toLocaleString('es-CL') + ' productos'}${o.contadoPor ? ' · contó ' + esc(o.contadoPor) : ''}</div></td>
           <td class="c-branch">${esc(o.sucursal || '—')}</td>
-          <td class="c-progress"><span class="sub">${o.finishedAt ? 'Cerrado' : `${x.counted.toLocaleString('es-CL')} de ${nItems(o).toLocaleString('es-CL')}`}</span><div class="mini-bar"><span style="width:${pct}%"></span></div></td>
+          <td class="c-progress"><span class="sub">${o.finishedAt ? 'Cerrado' : oculto ? (x.counted ? 'en curso' : 'sin empezar') : `${x.counted.toLocaleString('es-CL')} de ${nItems(o).toLocaleString('es-CL')}`}</span><div class="mini-bar"><span style="width:${pct}%"></span></div></td>
           <td class="c-state">${x.tag}</td>
           <td class="num c-date sub">${fmtDate(o.finishedAt || o.creado)}</td>
         </tr>`;
@@ -980,8 +982,9 @@
     $('#shareWhat').textContent = current.tipo === 'inventario' ? 'del sistema' : 'enviadas';
     const x = orderStatus(current);
     $('#orderProgress').textContent = current.finishedAt ? `Finalizado ${fmtDate(current.finishedAt)}${current.contadoPor ? ' · contó ' + current.contadoPor : ''}${current.verifiedAt ? ' · aprobado por ' + (current.verifiedBy || 'QF') : isStaff() ? ' · por verificar' : ' · en revisión de la QF'}`
+      : esCiego() ? (x.counted ? 'Recepción a ciegas · en curso' : 'Recepción a ciegas · aún sin escanear')
       : x.counted ? `${x.counted} de ${current.items.length} productos contados` : 'Aún sin contar';
-    $('#orderBar').style.width = (current.finishedAt ? 100 : current.items.length ? (x.counted / current.items.length) * 100 : 0) + '%';
+    $('#orderBar').style.width = (current.finishedAt ? 100 : esCiego() ? 0 : current.items.length ? (x.counted / current.items.length) * 100 : 0) + '%';
     $('#btnStartCount').innerHTML = ic('scan') + (current.finishedAt ? (isStaff() ? ' Reabrir conteo' : ' Conteo finalizado') : x.counted ? ' Seguir contando' : ' ' + T(current).contar);
     $('#btnShowResults').innerHTML = ic('chart') + (current.tipo === 'inventario' ? ' Reporte de desviaciones' : ' Ver diferencias');
     $('#shareInfo').textContent = '';
@@ -1276,6 +1279,8 @@
     if (current) aplicarColoresUI();
     // Al abrir un documento con los colores encendidos, se asignan los que falten (una vez por documento).
     if (coloresOn && current && coloresDoc !== current.id) { coloresDoc = current.id; asignarColores(current).then(() => { if (current && $('#view-count') && !$('#view-count').hidden) renderCount(); }); }
+    if (current) aplicarCiegoUI();
+    if (esCiego()) { pintarCiego(); renderProgress(); return; }
     const q = normText($('#search').value);
     const onlyPending = $('#onlyPending').checked;
     const cat = $('#catFilter').hidden ? '' : $('#catFilter').value;
@@ -1371,9 +1376,12 @@
     if (!current) return;
     const grupos = COLORES.map((c) => ({ c, filas: [] }));
     const vistos = new Map();
-    for (const i of current.items) {
+    // A ciegas solo entra lo escaneado; los agregados (fuera de la guía) también van a su división.
+    for (const i of current.items.concat(current.extras)) {
+      const n = i.cantidad !== undefined && !current.items.includes(i) ? i.cantidad : qty(i);
+      if (esCiego() && !n) continue;
       const col = colorDe(i); if (!col) continue;
-      const k = colorKey(i), n = qty(i);
+      const k = colorKey(i);
       if (vistos.has(k)) { vistos.get(k).n += n; continue; }
       const f = { nombre: i.producto, n }; vistos.set(k, f); grupos[COLORES.indexOf(col)].filas.push(f);
     }
@@ -1386,18 +1394,58 @@
     ask({ title: 'Resumen por color', html: `<p class="small muted">Cada grupo es una división de la caja. "—" = todavía sin contar.</p>${html}`, buttons: [{ label: 'Cerrar', value: '', cls: 'primary' }] });
   };
 
+  // ---------- Recepción a ciegas (ajuste del administrador) ----------
+  // En un pedido abierto, quien recibe no ve qué trae la guía: la lista solo muestra lo escaneado (con lo que no
+  // venía en la guía mezclado, sin marcarlo aparte), sin lote ni vencimiento esperados y sin avisos de lote distinto.
+  // Rige para todos los que cuentan (también QF y admin); el detalle sale al terminar, en el reporte.
+  function ciegoDoc(o) { return !!o && o.tipo !== 'inventario' && !o.finishedAt && ajustes.recepcion === 'ciega'; }
+  function esCiego() { return ciegoDoc(current); }
+  function revela() { return isStaff() && !esCiego(); } // avisos que comparan con lo esperado
+  function aplicarCiegoUI() {
+    const c = esCiego();
+    $('#view-count').classList.toggle('ciego', c);
+    $('#onlyPending').closest('label').hidden = c;
+    if (c) $('#catFilter').hidden = true;
+    $('#btnAddExtra').innerHTML = ic('plus') + (c ? ' Agregar a mano' : ' No está en la lista');
+    $('#ciegoAviso').hidden = !c;
+  }
+  function extraLi(x, st) {
+    return `<li class="item ${st ? 'extra' : 'extra-aux done'}" data-xid="${x.id}">
+        <span class="st">${ic(st ? 'alert' : 'check')}</span>
+        <div class="info"><div class="name">${esc(x.producto)}</div>
+          <div class="meta">${[x.codigo && `<span class="mono">${esc(x.codigo)}</span>`, x.lote && `Lote <b class="mono">${esc(x.lote)}</b>`, st && esc(x.motivo)].filter(Boolean).join(' · ')}</div></div>
+        ${evButton(current, x.id, 'data-xact')}
+        <div class="stepper">
+          <button class="step" data-xact="dec" aria-label="Restar">${ic('minus')}</button>
+          <input class="qty" type="number" min="0" value="${x.cantidad}" data-xact="set" aria-label="Cantidad">
+          <button class="step" data-xact="inc" aria-label="Sumar">${ic('plus')}</button>
+        </div></li>`;
+  }
+  // Lista a ciegas: lo escaneado (de la guía y fuera de ella) en una sola lista, por nombre.
+  function pintarCiego() {
+    const q = normText($('#search').value);
+    const filas = current.items.filter((i) => qty(i) > 0 && itemMatches(i, q)).map((i) => ({ n: i.producto, h: itemHtml(i) }))
+      .concat(current.extras.filter((x) => !q || normText(`${x.producto} ${x.codigo} ${x.lote}`).includes(q)).map((x) => ({ n: x.producto, h: extraLi(x, false) })))
+      .sort((a, b) => COLLATOR.compare(a.n, b.n));
+    countView = { items: [], shown: 0 };
+    $('#countList').innerHTML = filas.length ? filas.map((f) => f.h).join('')
+      : `<li class="muted center ciego-vacio">${q ? 'No hay productos escaneados que coincidan.' : 'Escanea los productos que llegaron. Aquí irá apareciendo lo que escanees.'}</li>`;
+    $('#extrasBox').innerHTML = '';
+  }
+
   function itemHtml(i) {
     const n = qty(i);
+    const ciego = esCiego();
     const col = coloresOn ? colorDe(i) : null;
     const meta = [
       i.sku && `<b class="mono">${esc(i.sku)}</b>`,
       i.codigo && `<span class="mono">${esc(i.codigo)}</span>`,
-      i.lote && `Lote <b class="mono">${esc(i.lote)}</b>`,
+      !ciego && i.lote && `Lote <b class="mono">${esc(i.lote)}</b>`,
       i.categoria && `<span class="opt">${esc(i.categoria)}</span>`,
-      isStaff() && i.vencimiento && (daysTo(i.vencimiento) !== null && daysTo(i.vencimiento) <= VENC_DIAS ? `<b class="venc-soon">Vence ${esc(fmtDay(i.vencimiento))}</b>` : `<span class="opt">Vence ${esc(fmtDay(i.vencimiento))}</span>`),
+      !ciego && isStaff() && i.vencimiento && (daysTo(i.vencimiento) !== null && daysTo(i.vencimiento) <= VENC_DIAS ? `<b class="venc-soon">Vence ${esc(fmtDay(i.vencimiento))}</b>` : `<span class="opt">Vence ${esc(fmtDay(i.vencimiento))}</span>`),
       isStaff() && (current.venc || {})[i.id] && `<b class="venc-soon">Leído: vence ${esc(fmtDay(current.venc[i.id]))}</b>`,
       // El auxiliar cuenta a ciegas: nunca ve costos.
-      i.precio && isStaff() ? `<span class="opt">$ ${fmtMoney(i.precio)}</span>` : '',
+      i.precio && isStaff() && !ciego ? `<span class="opt">$ ${fmtMoney(i.precio)}</span>` : '',
     ].filter(Boolean).join('<span class="dot"> · </span>');
     return `<li class="item ${n ? 'done' : ''}${col ? ' con-color' : ''}" data-id="${i.id}"${col ? ` style="--grp:${col.c}"` : ''}>
       <span class="st">${ic('check')}</span>
@@ -1415,6 +1463,12 @@
     const total = current.items.length;
     const done = current.items.filter((i) => qty(i) > 0).length;
     const units = Object.values(current.counts).reduce((s, n) => s + n, 0) + current.extras.reduce((s, e) => s + e.cantidad, 0);
+    if (esCiego()) {
+      const n = done + current.extras.length;
+      $('#progressBar').style.width = '0%';
+      $('#progressText').textContent = `${n.toLocaleString('es')} ${n === 1 ? 'producto escaneado' : 'productos escaneados'} · ${units.toLocaleString('es')} unid.`;
+      return;
+    }
     $('#progressBar').style.width = (total ? (done / total) * 100 : 0) + '%';
     $('#progressText').textContent = `${done.toLocaleString('es')} de ${total.toLocaleString('es')} productos · ${units.toLocaleString('es')} unid.`;
   }
@@ -1436,11 +1490,11 @@
   const AJUSTES_KEY = 'revision-ajustes';
   // usoMapa: 'guia' = el mapa del rack (foto o AR) solo marca lo ya revisado para no pasar de nuevo; el conteo se hace con la pistola o el escáner.
   //          'contar' = además cuenta las cajas que ve y las suma al conteo al terminar.
-  const AJUSTES_DEF = { pausaMin: 5, usoMapa: 'guia' };
+  const AJUSTES_DEF = { pausaMin: 5, usoMapa: 'guia', recepcion: 'lista' };
   let ajustes = Object.assign({}, AJUSTES_DEF, loadJSON(AJUSTES_KEY, {}));
   function setAjustes(a, guardarLocal = true) {
     const p = Math.round(+a.pausaMin);
-    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin, usoMapa: a.usoMapa === 'contar' ? 'contar' : 'guia' };
+    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin, usoMapa: a.usoMapa === 'contar' ? 'contar' : 'guia', recepcion: a.recepcion === 'ciega' ? 'ciega' : 'lista' };
     if (guardarLocal || SERVER) { try { localStorage.setItem(AJUSTES_KEY, JSON.stringify(ajustes)); } catch (e) { /* sin almacenamiento */ } }
   }
   const pausaMs = () => ajustes.pausaMin * 60000;
@@ -1507,6 +1561,7 @@
   });
   $('#countList').addEventListener('change', (e) => {
     if (!e.target.classList.contains('qty')) return;
+    if (e.target.dataset.xact) return; // agregado (recepción a ciegas): lo maneja onExtraChange
     const item = current.items.find((i) => i.id === e.target.closest('li').dataset.id);
     if (item) setCount(item, parseNum(e.target.value));
   });
@@ -1553,20 +1608,12 @@
   }
 
   function renderExtras() {
+    if (esCiego()) return pintarCiego();
     const box = $('#extrasBox');
     if (!current.extras.length) { box.innerHTML = ''; return; }
     const st = isStaff();
     box.innerHTML = `<h3 class="section-title">${ic(st ? 'alert' : 'plus')} ${isStaff() ? (current.tipo === 'inventario' ? 'Encontrados que no figuran en el sistema' : 'Recibidos que no estaban en el pedido') : 'Agregados por ti'}</h3>
-      <div class="card"><ul class="items">${current.extras.map((x) => `<li class="item ${st ? 'extra' : 'extra-aux'}" data-xid="${x.id}">
-        <span class="st">${ic(st ? 'alert' : 'check')}</span>
-        <div class="info"><div class="name">${esc(x.producto)}</div>
-          <div class="meta">${[x.codigo && `<span class="mono">${esc(x.codigo)}</span>`, x.lote && `Lote <b class="mono">${esc(x.lote)}</b>`, isStaff() && esc(x.motivo)].filter(Boolean).join(' · ')}</div></div>
-        ${evButton(current, x.id, 'data-xact')}
-        <div class="stepper">
-          <button class="step" data-xact="dec" aria-label="Restar">${ic('minus')}</button>
-          <input class="qty" type="number" min="0" value="${x.cantidad}" data-xact="set" aria-label="Cantidad">
-          <button class="step" data-xact="inc" aria-label="Sumar">${ic('plus')}</button>
-        </div></li>`).join('')}</ul></div>`;
+      <div class="card"><ul class="items">${current.extras.map((x) => extraLi(x, st)).join('')}</ul></div>`;
   }
   function changeExtra(xid, fn) {
     const ex = current.extras.find((x) => x.id === xid);
@@ -1580,7 +1627,7 @@
     markActivity();
     save(); renderExtras(); renderProgress();
   }
-  $('#extrasBox').addEventListener('click', (e) => {
+  const onExtraClick = (e) => {
     const b = e.target.closest('button[data-xact]');
     if (!b) return;
     if (b.dataset.xact === 'evid') {
@@ -1588,13 +1635,13 @@
       return x && openEvidence(x.id, x.producto + (x.lote ? ' · ' + x.lote : ''), renderExtras);
     }
     changeExtra(b.closest('li').dataset.xid, (n) => n + (b.dataset.xact === 'inc' ? 1 : -1));
-  });
-  $('#extrasBox').addEventListener('change', (e) => {
-    if (e.target.dataset.xact === 'set') changeExtra(e.target.closest('li').dataset.xid, () => parseNum(e.target.value));
-  });
+  };
+  const onExtraChange = (e) => { if (e.target.dataset.xact === 'set') changeExtra(e.target.closest('li').dataset.xid, () => parseNum(e.target.value)); };
+  // En la recepción a ciegas los agregados van en la misma lista que el resto.
+  for (const box of ['#extrasBox', '#countList']) { $(box).addEventListener('click', onExtraClick); $(box).addEventListener('change', onExtraChange); }
 
   $('#btnAddExtra').onclick = async () => {
-    const r = await ask({ title: 'Producto que no está en la lista',
+    const r = await ask({ title: esCiego() ? 'Agregar producto a mano' : 'Producto que no está en la lista',
       html: `<label>Producto<input name="producto"></label>
         <label>Código de barras<input name="codigo" inputmode="numeric"></label>
         <label>Lote<input name="lote"></label>
@@ -1650,6 +1697,24 @@
     const cat = catalogFind(code);
     if (!matches.length && cat) matches = current.items.filter((i) => (i.sku && normCode(i.sku) === normCode(cat.sku)) || (i.codigo && cat.ean && normCode(i.codigo) === normCode(cat.ean)));
 
+    if (!matches.length && esCiego()) {
+      // A ciegas no se avisa que el producto no venía en la guía: se registra igual que los demás.
+      const t = T(current);
+      let nombre = cat && cat.nombre;
+      if (!nombre) {
+        const r = await ask({ title: 'Producto sin nombre en el maestro', html: `<p class="mono">${esc(raw)}</p>${scannedLote ? `<p>Lote leído: <b class="mono">${esc(scannedLote)}</b></p>` : ''}
+          <label>Nombre del producto<input name="producto" placeholder="Ej: Ibuprofeno 400mg"></label>`,
+          buttons: [{ label: 'Ignorar', value: '' }, { label: 'Agregar', value: 'ok', cls: 'primary' }] });
+        if (r.value !== 'ok') return;
+        nombre = r.fields.producto.trim() || 'Producto sin nombre (' + raw + ')';
+      }
+      const ex = addExtra({ codigo: cat && cat.ean ? cat.ean : (gs1 ? gs1.gtin : raw), sku: cat ? cat.sku : '', producto: nombre, lote: scannedLote, motivo: t.extra }, amount);
+      if (gs1 && gs1.vencimiento) checkExpiry(ex, gs1.vencimiento);
+      beep(true);
+      flash(`${ic('check')}<span>${esc(ex.producto)}${scannedLote ? ' · ' + esc(scannedLote) : ''} — escaneados <b>${ex.cantidad}</b></span>`, 'ok');
+      if (coloresOn) { if (!colorDe(ex)) await asignarColores({ items: current.items.concat(current.extras) }); mostrarColor(ex); pintarCiego(); }
+      return;
+    }
     if (!matches.length) {
       beep(false);
       const t = T(current);
@@ -1677,14 +1742,27 @@
         const expected = matches.map((i) => i.lote || 'sin lote').join(', ');
         const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: scannedLote, motivo: 'Lote distinto al enviado' }, amount);
         if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento); // el vencimiento se audita igual
-        // El auxiliar no recibe aviso de error: solo confirma lo registrado.
-        if (!isStaff()) { beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(scannedLote)} — registrado</span>`, 'ok'); return; }
+        // El auxiliar (y cualquiera en recepción a ciegas) no recibe aviso de error: solo confirma lo registrado.
+        if (!revela()) { beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(scannedLote)} — registrado</span>`, 'ok'); return; }
         beep(false);
         flash(`${ic('alert')}<span><b>Lote incorrecto</b> · ${esc(matches[0].producto)}<br>Leído: <b class="mono">${esc(scannedLote)}</b> · En el pedido: <b class="mono">${esc(expected)}</b></span>`, 'err');
         return;
       }
     } else if (matches.length === 1) {
       target = matches[0];
+    } else if (esCiego()) {
+      // A ciegas no se muestran los lotes de la guía: se pide el lote que se ve en la caja.
+      const r = await ask({ title: matches[0].producto, html: '<p>¿Qué lote dice la caja?</p><label>Lote<input name="otro" autocomplete="off"></label><p class="small muted">Si no se ve, déjalo vacío.</p>',
+        buttons: [{ label: 'Cancelar', value: '' }, { label: 'Registrar', value: 'otro', cls: 'primary' }] });
+      if (r.value !== 'otro') return;
+      const lote = r.fields.otro.trim();
+      target = lote ? matches.find((i) => normLote(i.lote) === normLote(lote)) : matches[0];
+      if (!target) {
+        const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote, motivo: 'Lote distinto al enviado' }, amount);
+        if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
+        beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(lote)} — registrado</span>`, 'ok');
+        return;
+      }
     } else {
       // Mismo producto con varios lotes: preguntamos cuál es.
       const r = await ask({ title: matches[0].producto,
@@ -1698,7 +1776,7 @@
         else {
           const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: r.fields.otro.trim(), motivo: 'Lote distinto al enviado' }, amount);
           if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
-          if (!isStaff()) { beep(true); flash(`${ic('check')}<span>Lote ${esc(r.fields.otro.trim())} — registrado</span>`, 'ok'); return; }
+          if (!revela()) { beep(true); flash(`${ic('check')}<span>Lote ${esc(r.fields.otro.trim())} — registrado</span>`, 'ok'); return; }
           beep(false);
           flash(`${ic('alert')}<span>El lote no corresponde al pedido. Quedó registrado como diferencia.</span>`, 'err');
           return;
@@ -1709,8 +1787,13 @@
 
     setCount(target, qty(target) + amount);
     beep(true);
-    const loteOk = scannedLote && target.lote ? ' · lote verificado' : '';
-    flash(`${ic('check')}<span>${esc(target.producto)}${target.lote ? ' · ' + esc(target.lote) : ''}${loteOk} — contados <b>${qty(target)}</b></span>`, 'ok');
+    if (esCiego()) {
+      pintarCiego();
+      flash(`${ic('check')}<span>${esc(target.producto)}${scannedLote ? ' · ' + esc(scannedLote) : ''} — escaneados <b>${qty(target)}</b></span>`, 'ok');
+    } else {
+      const loteOk = scannedLote && target.lote ? ' · lote verificado' : '';
+      flash(`${ic('check')}<span>${esc(target.producto)}${target.lote ? ' · ' + esc(target.lote) : ''}${loteOk} — contados <b>${qty(target)}</b></span>`, 'ok');
+    }
     mostrarColor(target);
     if (gs1 && gs1.vencimiento) checkExpiry(target, gs1.vencimiento);
     // Lleva el producto a la vista
@@ -2269,11 +2352,14 @@
   async function finishCount() {
     if (!current.finishedAt) {
       const pending = current.items.filter((i) => !qty(i)).length;
-      const r = await ask({ title: '¿Terminaste de contar?',
-        html: `<p>${pending ? `Hay <b>${pending}</b> ${pending === 1 ? 'producto' : 'productos'} sin contar; se tomarán como <b>${T(current).cero}</b>.` : 'Todos los productos tienen conteo.'}</p>
+      const ciego = esCiego();
+      const nEsc = current.items.filter((i) => qty(i) > 0).length + current.extras.length;
+      const uEsc = current.items.reduce((s, i) => s + qty(i), 0) + current.extras.reduce((s, x) => s + x.cantidad, 0);
+      const r = await ask({ title: ciego ? '¿Terminaste de recibir?' : '¿Terminaste de contar?',
+        html: `<p>${ciego ? `Escaneaste <b>${nEsc}</b> ${nEsc === 1 ? 'producto' : 'productos'} (<b>${uEsc}</b> unid.). Lo que no escaneaste se toma como que no llegó.` : pending ? `Hay <b>${pending}</b> ${pending === 1 ? 'producto' : 'productos'} sin contar; se tomarán como <b>${T(current).cero}</b>.` : 'Todos los productos tienen conteo.'}</p>
           <label>Contado por<input name="por" placeholder="Nombre de quien contó" value="${esc(((current.tramos || []).slice(-1)[0] || {}).por || (me ? me.nombre : lastPerson()))}" ${me ? 'readonly' : ''}></label>
           <p class="small muted">${isStaff() ? 'Al ver las diferencias el conteo queda cerrado.' : 'Al finalizar ya no podrás cambiar las cantidades. La QF revisará el conteo.'}</p>`,
-        buttons: [{ label: 'Seguir contando', value: '' }, { label: isStaff() ? 'Sí, ver diferencias' : 'Sí, finalizar', value: 'ok', cls: 'primary' }] });
+        buttons: [{ label: ciego ? 'Seguir escaneando' : 'Seguir contando', value: '' }, { label: isStaff() ? (ciego ? 'Sí, ver el detalle' : 'Sí, ver diferencias') : 'Sí, finalizar', value: 'ok', cls: 'primary' }] });
       if (r.value !== 'ok') return;
       const ahora = Date.now();
       const ult = (current.tramos || [])[(current.tramos || []).length - 1];
@@ -3068,6 +3154,7 @@
   };
 
   const USO_MAPA = { guia: 'Solo guía', contar: 'Guía y cuenta' };
+  const RECEPCION = { lista: 'Con lista', ciega: 'A ciegas' };
   async function editAjustes() {
     let err = '';
     for (;;) {
@@ -3085,21 +3172,29 @@
             <label class="choice"><input type="radio" name="usoMapa" value="contar" ${ajustes.usoMapa === 'contar' ? 'checked' : ''}>
               <span><b>Guía y cuenta</b><small>Además cuenta cada caja que ve con el código a la vista y, al terminar, la suma al conteo.</small></span></label>
           </div>
+          <p class="lbl-sec"><b>Recepción de pedidos</b></p>
+          <div class="choice-list">
+            <label class="choice"><input type="radio" name="recepcion" value="lista" ${ajustes.recepcion !== 'ciega' ? 'checked' : ''}>
+              <span><b>Con lista</b><small>Quien recibe ve la lista de productos de la guía (sin cantidades) y los va marcando.</small></span></label>
+            <label class="choice"><input type="radio" name="recepcion" value="ciega" ${ajustes.recepcion === 'ciega' ? 'checked' : ''}>
+              <span><b>A ciegas</b><small>Quien recibe no ve qué trae la guía: solo escanea, y la pantalla muestra lo que va escaneando. Al terminar, la QF ve el detalle completo comparado con la guía.</small></span></label>
+          </div>
           ${err ? `<p class="login-error" role="alert">${esc(err)}</p>` : ''}`,
         buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
       if (r.value !== 'ok') return;
       const p = Number(r.fields.pausaMin);
       if (!Number.isInteger(p) || p < 1 || p > 30) { err = 'Escribe un número entero de minutos entre 1 y 30.'; continue; }
       const uso = r.fields.usoMapa === 'contar' ? 'contar' : 'guia';
+      const rec = r.fields.recepcion === 'ciega' ? 'ciega' : 'lista';
       const antes = { ...ajustes };
       if (SERVER) {
-        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p, usoMapa: uso } } }); setAjustes(res.ajustes); }
+        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p, usoMapa: uso, recepcion: rec } } }); setAjustes(res.ajustes); }
         catch (e) { err = e.message; continue; }
-      } else setAjustes({ pausaMin: p, usoMapa: uso });
-      const cambios = [p !== antes.pausaMin ? `pausa desde ${antes.pausaMin} → ${p} min` : '', uso !== antes.usoMapa ? `mapa del rack: ${USO_MAPA[antes.usoMapa]} → ${USO_MAPA[uso]}` : ''].filter(Boolean);
+      } else setAjustes({ pausaMin: p, usoMapa: uso, recepcion: rec });
+      const cambios = [p !== antes.pausaMin ? `pausa desde ${antes.pausaMin} → ${p} min` : '', uso !== antes.usoMapa ? `mapa del rack: ${USO_MAPA[antes.usoMapa]} → ${USO_MAPA[uso]}` : '', rec !== antes.recepcion ? `recepción de pedidos: ${RECEPCION[antes.recepcion]} → ${RECEPCION[rec]}` : ''].filter(Boolean);
       if (cambios.length) audit('Cambió los ajustes', { doc: null, detalle: cambios.join(' · ') });
       aplicarUsoMapa();
-      return flash(`Guardado: pausa desde ${p} min · mapa del rack: ${USO_MAPA[uso].toLowerCase()}.`);
+      return flash(`Guardado: pausa desde ${p} min · mapa del rack: ${USO_MAPA[uso].toLowerCase()} · recepción ${RECEPCION[rec].toLowerCase()}.`);
     }
   }
 

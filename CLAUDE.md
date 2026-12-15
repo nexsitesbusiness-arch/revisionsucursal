@@ -39,7 +39,7 @@ sw.js             Service worker (funciona sin internet). Subir CACHE ('revision
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
 servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (105 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js, navegador_precios.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/tests/   smoke_api.sh (110 pruebas de la API), navegador_auditoria.js, navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js, navegador_precios.js, navegador_ciego.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -74,6 +74,7 @@ servidor/tests/   smoke_api.sh (105 pruebas de la API), navegador_auditoria.js, 
 10. **Modo AR (beta):** `ar.js` ubica cada código en el plano del rack (rayo de cámara × plano fijado con hit-test). Misma regla de conteo (2 vistas en el mismo lugar). Corrige deriva con cajas ya contadas (búsqueda 3 cm) y, si WebXR avisa pérdida de seguimiento (`reset` o `emulatedPosition`), deja de contar hasta reubicarse con ≥ 3 cajas de ≥ 2 productos distintos. Sin aviso, un salto mayor a ~2,5 cm duplicaría: limitación conocida. Solo Android/ARCore; en iPad se usa el mapa con foto.
 11. **Colores para ordenar (caja dividida):** el interruptor "Colores" del conteo (`#colorOn`, se recuerda por tablet) da a cada producto uno de 6 colores (`COLORES` en app.js) para dejarlo en esa división de una caja. Los colores no significan nada. `asignarColores()` da a los que faltan el color menos usado en ese documento. La clave es `colorKey()`: `m:`material, `c:`código o `n:`nombre. El mapa se guarda en `localStorage` (`revision-colores`) y, con servidor, en `api/colores.php` (clave `colores` de `configuracion`). Ahí gana el primero (`FOR UPDATE`), así un producto no cambia de color entre tablets. Al escanear aparece la franja `#colorBanner`; "Resumen por color" agrupa lo contado. No tiene cantidades del sistema, así que el auxiliar lo puede usar.
 12. **Consultar precio (`#view-precio`, `renderPrecio()`):** todos los roles consultan el **precio de venta** (`venta` en cada producto del maestro). No hay que confundirlo con `precio`, que es el **costo** y solo sirve para el ABC. El auxiliar nunca recibe el costo: `api/catalogo.php` lo quita; `venta` sí le llega. En la ficha, el costo y el lote o vencimiento del DataMatrix se muestran solo a QF y admin. La lista se carga con `cargarListaPrecios(f, 'venta')` (botón "Subir precios de venta") o con una columna "Precio venta"/"PVP" en el maestro (regla `venta` de `CAT_RULES`, que va antes que `precio`). La pistola global también funciona en esta pantalla (`consultarCodigo()`). Las consultas no van a la bitácora, para no llenarla.
+13. **Recepción a ciegas (`ajustes.recepcion`: `lista` | `ciega`, solo el admin, `api/ajustes.php`):** en un pedido abierto (`ciegoDoc()`/`esCiego()`), la lista del conteo solo muestra lo escaneado (`pintarCiego()`). Los agregados van en la misma lista (`extraLi()`), sin título aparte. No se muestran lote, vencimiento ni costo de la guía. No hay avisos que comparen con lo esperado (`revela()` es falso aunque sea QF/admin). El avance no muestra el total y el inicio del auxiliar no dice cuántos productos trae. Las cantidades ya no le llegaban al auxiliar. Los nombres sí llegan a la tablet, porque se necesitan para reconocer lo escaneado; solo no se muestran. El detalle sale en el reporte de la QF.
 
 ## Zonas peligrosas
 
@@ -88,7 +89,7 @@ servidor/tests/   smoke_api.sh (105 pruebas de la API), navegador_auditoria.js, 
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (105 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (110 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js   # todo el proceso (también con BASE=http://127.0.0.1:8765, sin servidor)
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA

@@ -39,6 +39,11 @@ check "Por defecto el mapa del rack es solo guía" "$(call qf GET ajustes.php >/
 check "Uso del mapa inválido rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"todo"}}')" 400
 check "Admin deja el mapa en guía y cuenta" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"contar"}}')" 200
 check "El auxiliar recibe el uso del mapa" "$(call aux GET ajustes.php >/dev/null; grep -c '"usoMapa":"contar"' "$T/out")" 1
+check "Por defecto la recepción es con lista" "$(call aux GET ajustes.php >/dev/null; grep -c '"recepcion":"lista"' "$T/out")" 1
+check "Recepción inválida rechazada" "$(call admin PUT ajustes.php '{"ajustes":{"recepcion":"todo"}}')" 400
+check "QF no puede poner la recepción a ciegas" "$(call qf PUT ajustes.php '{"ajustes":{"recepcion":"ciega"}}')" 403
+check "Admin pone la recepción a ciegas (sin tocar lo demás)" "$(call admin PUT ajustes.php '{"ajustes":{"recepcion":"ciega"}}' >/dev/null; grep -c '"pausaMin":3,"usoMapa":"contar","recepcion":"ciega"' "$T/out")" 1
+check "El auxiliar recibe la recepción a ciegas" "$(call aux GET ajustes.php >/dev/null; grep -c '"recepcion":"ciega"' "$T/out")" 1
 echo "Consultar precio (maestro con costo y precio de venta):"
 check "Auxiliar no puede cambiar el maestro" "$(call aux PUT catalogo.php '{"catalogo":{"items":[]}}')" 403
 check "Admin guarda maestro con costo y precio de venta" "$(call admin PUT catalogo.php '{"catalogo":{"items":[{"sku":"100990","nombre":"CEFALMIN","ean":"7800038041210","precio":3990,"venta":5990},{"sku":"1","nombre":"X","ean":"","precio":1,"venta":-5}]}}')" 200
