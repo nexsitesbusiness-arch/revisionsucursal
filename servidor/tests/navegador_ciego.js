@@ -31,6 +31,13 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   const fila = (await P.textContent('#orderList tr:has-text("Guía 999901")')).replace(/\s+/g, ' ');
   ok(/recepción a ciegas/.test(fila) && !/6 productos|de 6/.test(fila), 'en el inicio, el auxiliar no ve cuántos productos trae la guía: ' + fila.trim());
   await P.click('#orderList tr:has-text("Guía 999901")'); await P.click('#btnStartCount'); await P.waitForSelector('#view-count:not([hidden])'); await P.waitForTimeout(300);
+  await P.check('#colorOn'); await P.waitForTimeout(600);
+  ok(!/INSULINA|ALCOHOL/.test(await P.textContent('#view-count')), 'con "Colores" encendido sigue sin mostrar la guía');
+  await P.evaluate(() => {
+    window.__colores = [];
+    const b = document.querySelector('#colorBanner');
+    new MutationObserver(() => { if (!b.hidden && b.textContent.trim()) window.__colores.push(b.textContent.replace(/\s+/g, ' ').trim()); }).observe(b, { childList: true, subtree: true, attributes: true });
+  });
   await P.evaluate(() => { window.__avisos = []; new MutationObserver(() => window.__avisos.push(document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'), { childList: true, subtree: true, characterData: true }); });
   let vista = (await P.textContent('#view-count')).replace(/\s+/g, ' ');
   ok(await P.isVisible('#ciegoAviso') && !/INSULINA|CEFALMIN|PARACETAMOL|ALCOHOL/.test(vista), 'al empezar no se ve ningún producto de la guía, solo el aviso de recepción a ciegas');
@@ -40,6 +47,14 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   await escanear('7801234500044');                               // Losartan: no viene en la guía
   await escanear('7801234500099');                               // Paracetamol sin lote leído
   ok(!(await P.isVisible('#dlg[open]')), 'nunca aparece un aviso de "no está en la lista"');
+  const bandas = await P.evaluate(() => [...new Set(window.__colores)]);
+  const COL = /^(VERDE|AMARILLO|MORADO|AZUL|ROJO|NARANJO)/;
+  for (const p of ['CEFALMIN', 'NAPROXENO', 'LOSARTAN', 'PARACETAMOL']) ok(bandas.some((t) => COL.test(t) && t.includes(p)), `a ciegas, al escanear ${p} dice a qué color va: ${bandas.find((t) => t.includes(p)) || 'nada'}`);
+  ok((await P.$$('#countList li .grp-chip')).length === 4, 'cada producto escaneado (también lo que no venía en la guía) muestra su color en la lista');
+  await P.click('#btnColorSum'); await P.waitForSelector('#dlg[open] .grp-sum');
+  const resumen = (await P.textContent('#dlgBody')).replace(/\s+/g, ' ');
+  ok(/LOSARTAN/.test(resumen) && !/INSULINA|ALCOHOL/.test(resumen), 'el resumen por color muestra solo lo escaneado (incluido lo que no venía)');
+  await P.click('#dlgActions .primary'); await P.waitForTimeout(200);
   vista = (await P.textContent('#view-count')).replace(/\s+/g, ' ');
   const flashes = (await P.evaluate(() => window.__avisos.join(' | ')));
   ok(/CEFALMIN[^|]*CF2411 — escaneados 1/.test(flashes) && /XX999 — registrado/.test(flashes) && /LOSARTAN.*escaneados 1/.test(flashes), 'cada lectura confirma lo escaneado: ' + flashes.slice(0, 160));

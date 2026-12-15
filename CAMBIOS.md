@@ -11,10 +11,11 @@ Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
   - No hay avisos de lote distinto ni se muestran los lotes, vencimientos o costos de la guía. Si el producto viene en varios lotes, se pregunta qué lote dice la caja.
   - El avance dice "N productos escaneados · M unid.", sin total. En el inicio, el auxiliar ve "recepción a ciegas" en lugar de cuántos productos trae la guía.
   - Al terminar: "Escaneaste N productos". Lo no escaneado se toma como que no llegó.
+- **Colores también a ciegas:** con "Colores" encendido, cada lectura muestra la franja grande con el color de su división (por ejemplo, "AZUL · NAPROXENO"), incluso para lo que no venía en la guía y para un lote distinto (va al mismo color que ese producto). Cada fila muestra su color, y el "Resumen por color" muestra solo lo escaneado. Antes faltaba el color en el lote distinto, en el "+" sobre lo agregado y en las filas de lo agregado.
 - **Al terminar sale el detalle completo** para la QF y el administrador: lo que no llegó, lo que faltó, lo que sobró, lo que no venía en la guía y los lotes distintos, igual que siempre. El auxiliar ve solo "Conteo finalizado".
 - Rige para todos los que reciben (también la QF o el admin si escanean) y solo para pedidos; los inventarios no cambian. El cambio de ajuste queda en la bitácora.
 - Pruebas:
-  - `servidor/tests/navegador_ciego.js`: 19 de 19 con servidor y 18 de 18 sin servidor.
+  - `servidor/tests/navegador_ciego.js` (incluye colores): 26 de 26 con servidor y 25 de 25 sin servidor.
   - 5 pruebas nuevas en `smoke_api.sh`: **110 de 110**.
   - Regresión: proceso completo 58 de 58 y 54 de 54; colores, precios, auditoría y guía sin fallas.
 

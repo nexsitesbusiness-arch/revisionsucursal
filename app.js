@@ -1278,7 +1278,7 @@
   function renderCount() {
     if (current) aplicarColoresUI();
     // Al abrir un documento con los colores encendidos, se asignan los que falten (una vez por documento).
-    if (coloresOn && current && coloresDoc !== current.id) { coloresDoc = current.id; asignarColores(current).then(() => { if (current && $('#view-count') && !$('#view-count').hidden) renderCount(); }); }
+    if (coloresOn && current && coloresDoc !== current.id) { coloresDoc = current.id; asignarColores({ items: current.items.concat(current.extras) }).then(() => { if (current && $('#view-count') && !$('#view-count').hidden) renderCount(); }); }
     if (current) aplicarCiegoUI();
     if (esCiego()) { pintarCiego(); renderProgress(); return; }
     const q = normText($('#search').value);
@@ -1368,7 +1368,7 @@
     coloresOn = $('#colorOn').checked;
     try { localStorage.setItem(COLOR_ON_KEY, coloresOn ? '1' : '0'); } catch (e) { /* sin espacio */ }
     aplicarColoresUI();
-    if (coloresOn && current) { await asignarColores(current); coloresDoc = current.id; audit('Activó colores para ordenar', { detalle: `${new Set(current.items.map(colorKey)).size} productos en ${COLORES.length} colores` }); }
+    if (coloresOn && current) { await asignarColores({ items: current.items.concat(current.extras) }); coloresDoc = current.id; audit('Activó colores para ordenar', { detalle: `${new Set(current.items.map(colorKey)).size} productos en ${COLORES.length} colores` }); }
     else if (!coloresOn && current) audit('Apagó colores para ordenar');
     renderCount();
   };
@@ -1410,9 +1410,10 @@
     $('#ciegoAviso').hidden = !c;
   }
   function extraLi(x, st) {
-    return `<li class="item ${st ? 'extra' : 'extra-aux done'}" data-xid="${x.id}">
+    const col = coloresOn ? colorDe(x) : null;
+    return `<li class="item ${st ? 'extra' : 'extra-aux done'}${col ? ' con-color' : ''}" data-xid="${x.id}"${col ? ` style="--grp:${col.c}"` : ''}>
         <span class="st">${ic(st ? 'alert' : 'check')}</span>
-        <div class="info"><div class="name">${esc(x.producto)}</div>
+        <div class="info"><div class="name">${col ? `<span class="grp-chip" style="background:${col.c};color:${col.t}">${col.n}</span> ` : ''}${esc(x.producto)}</div>
           <div class="meta">${[x.codigo && `<span class="mono">${esc(x.codigo)}</span>`, x.lote && `Lote <b class="mono">${esc(x.lote)}</b>`, st && esc(x.motivo)].filter(Boolean).join(' · ')}</div></div>
         ${evButton(current, x.id, 'data-xact')}
         <div class="stepper">
@@ -1634,7 +1635,10 @@
       const x = current.extras.find((y) => y.id === b.closest('li').dataset.xid);
       return x && openEvidence(x.id, x.producto + (x.lote ? ' · ' + x.lote : ''), renderExtras);
     }
-    changeExtra(b.closest('li').dataset.xid, (n) => n + (b.dataset.xact === 'inc' ? 1 : -1));
+    const xid = b.closest('li').dataset.xid;
+    changeExtra(xid, (n) => n + (b.dataset.xact === 'inc' ? 1 : -1));
+    const x = current.extras.find((y) => y.id === xid);
+    if (x && b.dataset.xact === 'inc') mostrarColor(x);
   };
   const onExtraChange = (e) => { if (e.target.dataset.xact === 'set') changeExtra(e.target.closest('li').dataset.xid, () => parseNum(e.target.value)); };
   // En la recepción a ciegas los agregados van en la misma lista que el resto.
@@ -1743,6 +1747,7 @@
         const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: scannedLote, motivo: 'Lote distinto al enviado' }, amount);
         if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento); // el vencimiento se audita igual
         // El auxiliar (y cualquiera en recepción a ciegas) no recibe aviso de error: solo confirma lo registrado.
+        mostrarColor(matches[0]); // mismo producto, misma división de la caja
         if (!revela()) { beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(scannedLote)} — registrado</span>`, 'ok'); return; }
         beep(false);
         flash(`${ic('alert')}<span><b>Lote incorrecto</b> · ${esc(matches[0].producto)}<br>Leído: <b class="mono">${esc(scannedLote)}</b> · En el pedido: <b class="mono">${esc(expected)}</b></span>`, 'err');
@@ -1760,7 +1765,7 @@
       if (!target) {
         const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote, motivo: 'Lote distinto al enviado' }, amount);
         if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
-        beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(lote)} — registrado</span>`, 'ok');
+        beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(lote)} — registrado</span>`, 'ok'); mostrarColor(matches[0]);
         return;
       }
     } else {
@@ -1776,6 +1781,7 @@
         else {
           const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: r.fields.otro.trim(), motivo: 'Lote distinto al enviado' }, amount);
           if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
+          mostrarColor(matches[0]);
           if (!revela()) { beep(true); flash(`${ic('check')}<span>Lote ${esc(r.fields.otro.trim())} — registrado</span>`, 'ok'); return; }
           beep(false);
           flash(`${ic('alert')}<span>El lote no corresponde al pedido. Quedó registrado como diferencia.</span>`, 'err');
