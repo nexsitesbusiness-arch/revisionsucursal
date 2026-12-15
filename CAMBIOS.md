@@ -2,6 +2,27 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 15-12-2026 · Consultar precio con el código de barras
+
+- **Nuevo apartado "Consultar precio"** en el inicio, para todos los roles.
+  - Se escanea el código con la pistola (aunque el cursor no esté en el buscador), con la cámara o con una foto, o se escribe el código o el nombre del producto.
+  - Muestra el producto y su **precio de venta** en grande, con el código de barras, el material y la unidad.
+  - Lee EAN y también el DataMatrix GS1 de los medicamentos.
+  - Guarda una lista de los consultados recién.
+- **Precio de venta separado del costo:**
+  - El maestro tiene ahora un campo `venta` distinto del costo (`precio`), que se sigue usando para el ABC.
+  - El administrador lo carga con **"Subir precios de venta (Excel)"** en Maestro de productos (código de barras o Material + Precio venta), o en el mismo maestro con una columna "Precio venta" o "PVP".
+  - Si una planilla trae costo y precio de venta, cada botón toma su columna.
+- **Quién ve qué:**
+  - Todos ven el precio de venta, porque es el precio público.
+  - El **costo** y el **lote o vencimiento** leídos del DataMatrix solo los ven la QF y el administrador.
+  - Con servidor, al auxiliar nunca le llega el costo (ya era así).
+- Nuevo ejemplo ficticio: `ejemplos/precios-venta-ejemplo.xlsx`. Cefalmin y Naproxeno tienen sus EAN reales; sus precios son inventados.
+- Pruebas:
+  - `servidor/tests/navegador_precios.js`: 21 de 21 con servidor y 20 de 20 sin servidor.
+  - 5 pruebas nuevas en `smoke_api.sh`: **105 de 105**.
+  - Regresión: proceso completo 58 de 58 y 54 de 54; colores, auditoría y guía sin fallas.
+
 ## 15-12-2026 · Colores para ordenar lo recibido (caja dividida en 6)
 
 - **Interruptor "Colores"** en la pantalla de conteo (pedidos e inventarios). Al encenderlo, la app le da un color a cada producto: Verde, Amarillo, Morado, Azul, Rojo o Naranjo. La idea es tener una caja con 6 divisiones de esos colores e ir dejando cada producto en la suya, para ordenarlo después más rápido.

@@ -577,3 +577,32 @@ table.log td:nth-child(6) { min-width: 180px; }
 .grp-sum ul { list-style: none; margin: 0; padding: 4px 12px 8px; }
 .grp-sum li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 14px; border-bottom: 1px dashed var(--border); }
 .grp-sum li:last-child { border-bottom: 0; }
+
+/* Consultar precio */
+.precio-row { margin-top: 10px; flex-wrap: wrap; }
+.precio-row .search { flex: 1 1 260px; }
+.precio-row .search input { font-size: 17px; }
+.precio-cam { background: var(--scanner-bg); border-radius: var(--radius); padding: 8px; margin-top: 12px; color: var(--scanner-text); }
+.precio-video { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; }
+.precio-video video { display: block; width: 100%; max-height: 42vh; object-fit: cover; }
+.precio-video .reader-frame { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.precio-video .reader-frame span { width: 80%; height: 60%; border: 2px solid rgba(255, 255, 255, .85); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .28); }
+#precioRes { margin-top: 14px; }
+.precio-card { padding: 20px 22px; }
+.precio-nombre { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.precio-valor { font-size: 52px; font-weight: 700; color: var(--primary, #1e40af); line-height: 1.1; margin-top: 10px; letter-spacing: -.5px; }
+.precio-sin { font-size: 18px; font-weight: 600; color: #b45309; margin-top: 10px; }
+.precio-ext { margin: 10px 0 0; overflow-wrap: anywhere; }
+.precio-costo { margin: 6px 0 0; }
+.precio-no { display: flex; gap: 12px; align-items: flex-start; }
+.precio-no > .ic { color: #b45309; flex: none; margin-top: 2px; }
+.precio-no p { margin: 4px 0 0; }
+.precio-lista { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.precio-lista li + li { border-top: 1px solid var(--border); }
+.precio-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.precio-item:hover, .precio-item:focus-visible { background: #f1f5f9; }
+.precio-item b { white-space: nowrap; font-size: 16px; }
+.precio-item span { min-width: 0; overflow-wrap: anywhere; }
+#precioRecientes .sec-t { font-size: 14px; font-weight: 600; color: #475569; margin: 20px 0 8px; }
+#precioRecientes .precio-lista { background: #fff; border: 1px solid var(--border); border-radius: 12px; }
+@media (max-width: 640px) { .precio-valor { font-size: 42px; } .precio-card { padding: 16px; } }

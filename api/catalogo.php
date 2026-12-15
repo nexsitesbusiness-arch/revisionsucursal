@@ -1,6 +1,6 @@
 <?php
 // Maestro de productos. Todos lo leen (para escanear); solo el administrador lo cambia.
-// Al auxiliar no se le envían los costos.
+// Al auxiliar no se le envían los costos (sí el precio de venta, que es público).
 declare(strict_types=1);
 require __DIR__ . '/_init.php';
 $u = require_login();
@@ -21,10 +21,12 @@ if (method() === 'PUT') {
             'ean' => preg_match('/^\d{6,14}$/', (string) ($p['ean'] ?? '')) ? (string) $p['ean'] : '',
             'unidad' => mb_substr(trim((string) ($p['unidad'] ?? '')), 0, 20), 'grupo' => mb_substr(trim((string) ($p['grupo'] ?? '')), 0, 120),
             'precio' => is_numeric($p['precio'] ?? null) ? max(0, (float) $p['precio']) : 0,
+            // Precio de venta al público (para "Consultar precio"). No es el costo: lo ven todos los roles.
+            'venta' => is_numeric($p['venta'] ?? null) ? min(1e9, max(0, round((float) $p['venta']))) : 0,
         ];
     }
     if (count($items) > 100000) fail('El maestro tiene demasiados productos.');
-    $c = ['items' => $items, 'actualizado' => now_ms(), 'archivo' => mb_substr((string) ($in['catalogo']['archivo'] ?? ''), 0, 200), 'precios' => mb_substr((string) ($in['catalogo']['precios'] ?? ''), 0, 200)];
+    $c = ['items' => $items, 'actualizado' => now_ms(), 'archivo' => mb_substr((string) ($in['catalogo']['archivo'] ?? ''), 0, 200), 'precios' => mb_substr((string) ($in['catalogo']['precios'] ?? ''), 0, 200), 'ventas' => mb_substr((string) ($in['catalogo']['ventas'] ?? ''), 0, 200)];
     q('INSERT INTO configuracion (clave, valor, actualizado_por) VALUES ("catalogo", ?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor), actualizado_por = VALUES(actualizado_por)', [json_encode($c, JSON_UNESCAPED_UNICODE), $u['id']]);
     out(['ok' => true, 'catalogo' => $c]);
 }

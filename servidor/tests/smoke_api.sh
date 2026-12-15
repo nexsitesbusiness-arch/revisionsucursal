@@ -39,6 +39,12 @@ check "Por defecto el mapa del rack es solo guía" "$(call qf GET ajustes.php >/
 check "Uso del mapa inválido rechazado" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"todo"}}')" 400
 check "Admin deja el mapa en guía y cuenta" "$(call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"contar"}}')" 200
 check "El auxiliar recibe el uso del mapa" "$(call aux GET ajustes.php >/dev/null; grep -c '"usoMapa":"contar"' "$T/out")" 1
+echo "Consultar precio (maestro con costo y precio de venta):"
+check "Auxiliar no puede cambiar el maestro" "$(call aux PUT catalogo.php '{"catalogo":{"items":[]}}')" 403
+check "Admin guarda maestro con costo y precio de venta" "$(call admin PUT catalogo.php '{"catalogo":{"items":[{"sku":"100990","nombre":"CEFALMIN","ean":"7800038041210","precio":3990,"venta":5990},{"sku":"1","nombre":"X","ean":"","precio":1,"venta":-5}]}}')" 200
+check "El auxiliar recibe el precio de venta y no el costo" "$(call aux GET catalogo.php >/dev/null; grep -c '"venta":5990' "$T/out")$(grep -c '"precio"' "$T/out")" 10
+check "La QF recibe costo y precio de venta" "$(call qf GET catalogo.php >/dev/null; grep -o '"precio":3990,"venta":5990' "$T/out")" '"precio":3990,"venta":5990'
+check "Precio de venta negativo queda en 0" "$(grep -c '"venta":0' "$T/out")" 1
 echo "Colores para ordenar (caja dividida):"
 check "Sin sesión no se leen los colores" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/colores.php")" 401
 check "Auxiliar guarda colores" "$(call aux POST colores.php '{"nuevos":{"m:100":0,"m:200":2,"m:300":9,"m:400":"x","<script>":1}}')" 200

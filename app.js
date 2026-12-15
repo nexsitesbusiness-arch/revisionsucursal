@@ -316,7 +316,7 @@
   const role = () => (me ? (me.rol === 'sucursal' ? 'auxiliar' : me.rol) : null);
   const isAdmin = () => role() === 'admin';
   const isStaff = () => role() === 'admin' || role() === 'qf';
-  const views = ['login', 'home', 'load', 'order', 'count', 'results', 'users', 'catalog', 'inv', 'log'];
+  const views = ['login', 'home', 'load', 'order', 'count', 'results', 'users', 'catalog', 'inv', 'log', 'precio'];
   function show(view, title) {
     const prev = views.find((v) => !$('#view-' + v).hidden);
     if (prev !== view || (viewTimer && current && viewTimer.docId !== current.id)) {
@@ -326,6 +326,7 @@
     views.forEach((v) => { $('#view-' + v).hidden = v !== view; });
     $('#title').textContent = title || '';
     if (view !== 'count') { stopScanner(); cerrarMapa(); }
+    if (view !== 'precio') cerrarCamPrecio();
     window.scrollTo(0, 0);
     // Historial: el botón atrás del navegador (o el gesto de Android) vuelve a la pantalla anterior,
     // y al recargar se vuelve a la misma pantalla.
@@ -352,6 +353,7 @@
       } else if (st.view === 'log' && isStaff()) renderLog();
       else if (st.view === 'users' && isAdmin()) renderUsers();
       else if (st.view === 'catalog' && isAdmin()) renderCatalog();
+      else if (st.view === 'precio') renderPrecio();
       else renderHome();
     } finally { navegando = false; }
   }
@@ -581,7 +583,7 @@
   }
   function createDemo() {
     if (!(catalog.items || []).length) {
-      setCatalog({ items: DEMO_PROD.map(([sku, nombre, grupo, ean, precio]) => ({ sku, nombre, ean, unidad: 'UN', grupo, precio })), actualizado: Date.now(), archivo: 'maestro de ejemplo' });
+      setCatalog({ items: DEMO_PROD.map(([sku, nombre, grupo, ean, precio]) => ({ sku, nombre, ean, unidad: 'UN', grupo, precio, venta: Math.round(precio * 1.5 / 10) * 10 })), actualizado: Date.now(), archivo: 'maestro de ejemplo' });
     }
     const inv = newOrder({ tipo: 'inventario', nombre: `Inventario ${DEMO_SUC} (ejemplo)`, sucursal: DEMO_SUC, fechaSistema: new Intl.DateTimeFormat('es-CL', { timeZone: 'America/Santiago' }).format(Date.now()),
       items: DEMO_PROD.map(([sku, producto, categoria, codigo, precio, cantidad]) => ({ id: uid(), sku, codigo, producto, categoria, cantidad, lote: '', precio, vencimiento: '' })) });
@@ -1753,7 +1755,8 @@
   // la pistola "escribe" rápido y termina con Enter. Solo cuenta si son 6 o más dígitos seguidos de Enter (igual que tipear un código en el buscador).
   let pistola = { buf: '', t: 0 };
   document.addEventListener('keydown', (e) => {
-    if ($('#view-count').hidden || !current || current.finishedAt || $('#dlg').open) return;
+    const enPrecio = !$('#view-precio').hidden && !$('#dlg').open;
+    if (!enPrecio && ($('#view-count').hidden || !current || current.finishedAt || $('#dlg').open)) return;
     const el = e.target;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return; // ahí lo maneja cada campo
     const ahora = e.timeStamp; // hora en que se presionó la tecla (no cuando la app alcanzó a procesarla)
@@ -1761,7 +1764,7 @@
     pistola.t = ahora;
     if (e.key === 'Enter') {
       const v = pistola.buf; pistola.buf = '';
-      if (v.length >= 6 && /\d{6,}/.test(v)) { e.preventDefault(); handleCode(v, { enCola: true }); }
+      if (v.length >= 6 && /\d{6,}/.test(v)) { e.preventDefault(); if (enPrecio) consultarCodigo(v); else handleCode(v, { enCola: true }); }
       return;
     }
     if (e.key.length === 1) pistola.buf += e.key;
@@ -3290,6 +3293,7 @@
     ['sku', /^material$|^sku|cod.*material|material.*cod|^codigo$|^cod\.?$|^articulo$/],
     ['nombre', /texto|descrip|nombre|producto/],
     ['unidad', /unidad|^um$|medida/],
+    ['venta', /venta|pvp|p\.v\.p|publico/], // precio de venta: antes que "precio" para que no se tome como costo
     ['precio', /precio|costo|valor|^pmp$|^cpp$/],
     ['grupo', /nivel|grupo|categ|familia|linea/],
   ];
@@ -3311,7 +3315,7 @@
       const ean = map.ean !== undefined ? String(r[map.ean] ?? '').replace(/\.0+$/, '').trim() : '';
       items.push({ sku: map.sku !== undefined ? String(r[map.sku] ?? '').trim() : '', nombre, ean: /^\d{6,14}$/.test(ean) ? ean : '',
         unidad: map.unidad !== undefined ? String(r[map.unidad] ?? '').trim() : '', grupo: map.grupo !== undefined ? String(r[map.grupo] ?? '').trim() : '',
-        precio: map.precio !== undefined ? parseNum(r[map.precio]) : 0 });
+        precio: map.precio !== undefined ? parseNum(r[map.precio]) : 0, venta: map.venta !== undefined ? Math.max(0, Math.round(parseNum(r[map.venta]))) : 0 });
     }
     return items;
   }
@@ -3324,7 +3328,7 @@
       <div class="kpi"><div class="l">Productos</div><div class="v">${items.length.toLocaleString('es')}</div><div class="s">en el maestro</div></div>
       <div class="kpi ok"><div class="l">Con código de barras</div><div class="v">${items.filter((p) => p.ean).length.toLocaleString('es')}</div><div class="s">se pueden escanear</div></div>
       <div class="kpi ${items.length && items.some((p) => !p.ean) ? 'warn' : ''}"><div class="l">Sin código de barras</div><div class="v">${items.filter((p) => !p.ean).length.toLocaleString('es')}</div><div class="s">se buscan por nombre</div></div>
-      <div class="kpi ${items.some((p) => p.precio) ? 'ok' : 'warn'}"><div class="l">Con costo</div><div class="v">${items.filter((p) => p.precio).length.toLocaleString('es')}</div><div class="s">para el orden ABC por valor</div></div>
+      <div class="kpi ${items.some((p) => p.precio) ? 'ok' : 'warn'}"><div class="l">Con costo</div><div class="v">${items.filter((p) => p.precio).length.toLocaleString('es')}</div><div class="s">ABC por valor · ${items.filter((p) => p.venta).length.toLocaleString('es')} con precio de venta</div></div>
       <div class="kpi"><div class="l">Actualizado</div><div class="v" style="font-size:18px">${catalog.actualizado ? fmtDate(catalog.actualizado) : '—'}</div><div class="s">${esc(catalog.archivo || 'sin cargar')}</div></div>`;
     renderCatalogList();
   }
@@ -3334,8 +3338,8 @@
     const q = normText($('#catalogSearch').value);
     const found = q ? items.filter((p) => normText(`${p.nombre} ${p.sku} ${p.ean}`).includes(q)) : items;
     $('#catalogList').innerHTML = `<div class="table-wrap"><table>
-      <thead><tr><th>Material</th><th>Producto</th><th>Código de barras</th><th>Unidad</th><th class="num">Costo</th></tr></thead>
-      <tbody>${found.slice(0, 150).map((p) => `<tr><td class="mono">${esc(p.sku)}</td><td>${esc(p.nombre)}</td><td class="mono">${esc(p.ean) || '<span class="muted">—</span>'}</td><td>${esc(p.unidad)}</td><td class="num">${p.precio ? '$ ' + fmtMoney(p.precio) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div>
+      <thead><tr><th>Material</th><th>Producto</th><th>Código de barras</th><th>Unidad</th><th class="num">Costo</th><th class="num">Precio venta</th></tr></thead>
+      <tbody>${found.slice(0, 150).map((p) => `<tr><td class="mono">${esc(p.sku)}</td><td>${esc(p.nombre)}</td><td class="mono">${esc(p.ean) || '<span class="muted">—</span>'}</td><td>${esc(p.unidad)}</td><td class="num">${p.precio ? '$ ' + fmtMoney(p.precio) : '<span class="muted">—</span>'}</td><td class="num">${p.venta ? '$ ' + fmtMoney(p.venta) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div>
       <p class="small muted" style="padding:10px 14px;margin:0">${found.length > 150 ? `Mostrando 150 de ${found.length.toLocaleString('es')}. Usa el buscador para encontrar otros.` : `${found.length} productos`}</p>`;
   }
   $('#catalogSearch').oninput = () => renderCatalogList();
@@ -3358,49 +3362,200 @@
       st.innerHTML = `${ic('alert')}<span>${esc(err.message)}</span>`;
     }
   };
-  // Lista de precios/costos: Material (o código de barras) + Precio/Costo. Se agrega al maestro.
-  $('#filePrices').onchange = async (e) => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
+  // Listas que se agregan al maestro: costos (para el ABC, solo QF y admin) o precios de venta (para "Consultar precio").
+  // Material (o código de barras) + Costo / Precio venta. Si la planilla trae ambas columnas, cada botón toma la suya.
+  const ES_VENTA = /venta|pvp|p\.v\.p|publico/, ES_COSTO = /costo|^pmp$|^cpp$|compra/;
+  async function cargarListaPrecios(f, campo) {
+    const venta = campo === 'venta';
     const st = $('#catalogStatus');
     try {
       const rows = await readSheetRows(f);
       let hIdx = -1, cCode = -1, cEan = -1, cPrice = -1, cName = -1;
       for (let i = 0; i < Math.min(rows.length, 15) && hIdx < 0; i++) {
+        let fuerte = -1, debil = -1;
+        cCode = cEan = cName = -1;
         rows[i].forEach((h, k) => {
           const n = normText(h);
-          if (cPrice < 0 && /precio|costo|valor|^pmp$|^cpp$/.test(n)) cPrice = k;
+          if (!n) return;
+          const precioCol = venta ? ES_VENTA.test(n) : ES_COSTO.test(n) && !ES_VENTA.test(n);
+          const generico = /precio|valor/.test(n) && !(venta ? ES_COSTO : ES_VENTA).test(n);
+          if (precioCol) { if (fuerte < 0) fuerte = k; }
+          else if (generico) { if (debil < 0) debil = k; }
           else if (cEan < 0 && /ean|upc|barra|gtin/.test(n)) cEan = k;
           else if (cCode < 0 && /material|cod|sku|articulo/.test(n)) cCode = k;
           else if (cName < 0 && /texto|descrip|nombre|producto/.test(n)) cName = k;
         });
-        if (cPrice >= 0 && (cCode >= 0 || cEan >= 0)) hIdx = i; else { cCode = cEan = cPrice = cName = -1; }
+        cPrice = fuerte >= 0 ? fuerte : debil;
+        if (cPrice >= 0 && (cCode >= 0 || cEan >= 0)) hIdx = i;
       }
-      if (hIdx < 0) throw new Error('No encontré las columnas. La lista debe tener Material (o código de barras) y Precio o Costo.');
+      if (hIdx < 0) throw new Error(venta ? 'No encontré las columnas. La lista debe tener el código de barras (o Material) y el Precio de venta.' : 'No encontré las columnas. La lista debe tener Material (o código de barras) y Precio o Costo.');
       const items = (catalog.items || []).slice();
-      const bySku = new Map(items.map((p) => [normCode(p.sku), p]));
+      const bySku = new Map(items.filter((p) => p.sku).map((p) => [normCode(p.sku), p]));
       const byEan = new Map(items.filter((p) => p.ean).map((p) => [normCode(p.ean), p]));
       let upd = 0, added = 0;
       for (const r of rows.slice(hIdx + 1)) {
-        const precio = parseNum(r[cPrice]);
-        if (!precio) continue;
+        const valor = venta ? Math.round(parseNum(r[cPrice])) : parseNum(r[cPrice]);
+        if (!(valor > 0)) continue;
         const sku = cCode >= 0 ? String(r[cCode] ?? '').trim() : '';
-        const ean = cEan >= 0 ? String(r[cEan] ?? '').trim() : '';
-        let p = (sku && bySku.get(normCode(sku))) || (ean && byEan.get(normCode(ean)));
-        if (p) { p.precio = precio; upd++; }
-        else if (sku || ean) { p = { sku, ean, nombre: cName >= 0 ? String(r[cName] ?? '').trim() : '', unidad: '', grupo: '', precio }; items.push(p); added++; }
+        const ean = cEan >= 0 ? String(r[cEan] ?? '').replace(/\.0+$/, '').trim() : '';
+        let p = (ean && byEan.get(normCode(ean))) || (sku && bySku.get(normCode(sku)));
+        if (p) { p[campo] = valor; upd++; }
+        else if (sku || /^\d{6,14}$/.test(ean)) {
+          p = { sku, ean: /^\d{6,14}$/.test(ean) ? ean : '', nombre: cName >= 0 ? String(r[cName] ?? '').trim() : '', unidad: '', grupo: '', precio: 0, venta: 0 };
+          p[campo] = valor; items.push(p); added++;
+          if (p.ean) byEan.set(normCode(p.ean), p);
+          if (p.sku) bySku.set(normCode(p.sku), p);
+        }
       }
       if (!upd && !added) throw new Error('No encontré precios válidos en el archivo.');
-      setCatalog({ ...catalog, items, actualizado: Date.now(), precios: f.name });
-      audit('Cargó costos', { docId: null, doc: null, detalle: `${upd} actualizados · ${added} agregados · ${f.name}` });
+      setCatalog({ ...catalog, items, actualizado: Date.now(), [venta ? 'ventas' : 'precios']: f.name });
+      audit(venta ? 'Cargó precios de venta' : 'Cargó costos', { docId: null, doc: null, detalle: `${upd} actualizados · ${added} agregados · ${f.name}` });
       renderCatalog();
       st.className = 'load-status ok'; st.hidden = false;
-      st.innerHTML = `${ic('check')}<span>Costos cargados: ${upd.toLocaleString('es')} productos actualizados${added ? `, ${added} agregados` : ''}.</span>`;
+      st.innerHTML = `${ic('check')}<span>${venta ? 'Precios de venta' : 'Costos'} cargados: ${upd.toLocaleString('es')} productos actualizados${added ? `, ${added} agregados` : ''}.</span>`;
     } catch (err) {
       st.className = 'load-status err'; st.hidden = false;
       st.innerHTML = `${ic('alert')}<span>${esc(err.message)}</span>`;
     }
+  }
+  $('#filePrices').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) cargarListaPrecios(f, 'precio'); };
+  $('#fileSalePrices').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) cargarListaPrecios(f, 'venta'); };
+
+  // ---------- Consultar precio (todos los roles) ----------
+  // Muestra el precio de venta del maestro. El costo solo lo ven la QF y el administrador (al auxiliar no le llega).
+  // El lote y el vencimiento de un DataMatrix también son solo para QF y administrador (regla del conteo a ciegas).
+  var camPrecio = null;
+  const recientesPrecio = [];
+  function renderPrecio() {
+    show('precio', 'Consultar precio');
+    pintarRecientes();
+    setTimeout(() => { if (!$('#view-precio').hidden && !$('#dlg').open) $('#precioBuscar').focus(); }, 50);
+  }
+  $('#btnHomePrice').onclick = () => renderPrecio();
+  const esCodigo = (v) => /\d{6,}/.test(v) && /^[\]\(]?[\w\u001d()\]]{6,}$/.test(v);
+  function fichaPrecio(p, gs1) {
+    const ext = [p.ean && `Código de barras <span class="mono">${esc(p.ean)}</span>`, p.sku && `Material <span class="mono">${esc(p.sku)}</span>`, p.unidad && `Unidad ${esc(p.unidad)}`, p.grupo && esc(p.grupo)].filter(Boolean).join(' · ');
+    const lote = isStaff() && gs1 && (gs1.lote || gs1.vencimiento) ? `<p class="small">${gs1.lote ? `Lote <b class="mono">${esc(gs1.lote)}</b>` : ''}${gs1.lote && gs1.vencimiento ? ' · ' : ''}${gs1.vencimiento ? `vence ${esc(fmtDay(gs1.vencimiento))}` : ''}</p>` : '';
+    return `<div class="card precio-card" data-ok="1">
+      <div class="precio-nombre">${esc(p.nombre || 'Producto sin nombre')}</div>
+      ${p.venta > 0 ? `<div class="precio-valor">${clp(p.venta)}</div><div class="small muted">Precio de venta</div>` : '<div class="precio-sin">Sin precio de venta cargado</div>'}
+      <p class="small muted precio-ext">${ext}</p>${lote}
+      ${isStaff() && p.precio > 0 ? `<p class="small precio-costo">Costo ${clp(p.precio)} <span class="muted">· solo QF y administrador</span></p>` : ''}
+    </div>`;
+  }
+  function mostrarPrecio(p, gs1) {
+    $('#precioRes').innerHTML = fichaPrecio(p, gs1);
+    const k = p.ean || p.sku;
+    const i = recientesPrecio.findIndex((x) => (x.ean || x.sku) === k);
+    if (i >= 0) recientesPrecio.splice(i, 1);
+    recientesPrecio.unshift(p); recientesPrecio.length = Math.min(recientesPrecio.length, 8);
+    pintarRecientes();
+  }
+  function pintarRecientes() {
+    const l = recientesPrecio.slice(1);
+    $('#precioRecientes').innerHTML = l.length ? `<h3 class="sec-t">Consultados recién</h3><ul class="precio-lista">${l.map((p, n) => `<li><button class="precio-item" data-rec="${n + 1}"><span>${esc(p.nombre)}</span><b>${p.venta > 0 ? clp(p.venta) : '—'}</b></button></li>`).join('')}</ul>` : '';
+    $('#precioRecientes').querySelectorAll('[data-rec]').forEach((b) => { b.onclick = () => mostrarPrecio(recientesPrecio[+b.dataset.rec]); });
+  }
+  function consultarCodigo(raw) {
+    const gs1 = GS1.parse(raw);
+    const code = normCode(gs1 ? gs1.gtin : raw);
+    const p = catalogFind(code);
+    if (p) { beep(true); mostrarPrecio(p, gs1); return true; }
+    beep(false);
+    $('#precioRes').innerHTML = `<div class="card precio-card precio-no">${ic('alert')}<div><b>No encontramos el código <span class="mono">${esc(gs1 ? gs1.gtin : raw)}</span> en el maestro.</b>
+      <p class="small muted">${(catalog.items || []).length ? (isAdmin() ? 'Agrégalo en Menú → Maestro de productos.' : 'Avísale al administrador para que lo agregue al maestro.') : (isAdmin() ? 'Todavía no hay maestro: súbelo en Menú → Maestro de productos.' : 'Todavía no hay maestro de productos cargado. Avísale al administrador.')}</p></div></div>`;
+    return false;
+  }
+  function buscarNombrePrecio(v) {
+    const q = normText(v).split(/\s+/).filter(Boolean);
+    if (!q.length) return [];
+    return (catalog.items || []).filter((p) => { const h = normText(`${p.nombre} ${p.sku} ${p.ean}`); return q.every((t) => h.includes(t)); }).slice(0, 30);
+  }
+  function listaNombres(v) {
+    const r = buscarNombrePrecio(v);
+    $('#precioRes').innerHTML = r.length ? `<ul class="precio-lista card">${r.map((p, n) => `<li><button class="precio-item" data-n="${n}"><span>${esc(p.nombre)}<small class="muted mono"> ${esc(p.ean || p.sku)}</small></span><b>${p.venta > 0 ? clp(p.venta) : '—'}</b></button></li>`).join('')}</ul>`
+      : `<div class="empty">No hay productos que coincidan con "${esc(v)}".</div>`;
+    $('#precioRes').querySelectorAll('[data-n]').forEach((b) => { b.onclick = () => mostrarPrecio(r[+b.dataset.n]); });
+  }
+  let precioT = 0;
+  $('#precioBuscar').addEventListener('input', () => {
+    clearTimeout(precioT);
+    const v = $('#precioBuscar').value.trim();
+    if (v.length < 3 || /^\d+$/.test(v)) return; // los números se consultan con Enter (la pistola lo envía sola)
+    precioT = setTimeout(() => listaNombres(v), 250);
+  });
+  $('#precioBuscar').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); clearTimeout(precioT);
+    const v = $('#precioBuscar').value.trim();
+    if (!v) return;
+    if (esCodigo(v) || /^\d{4,}$/.test(v)) { consultarCodigo(v); $('#precioBuscar').value = ''; return; }
+    const r = buscarNombrePrecio(v);
+    if (r.length === 1) mostrarPrecio(r[0]); else listaNombres(v);
+  });
+  // Cámara para consultar precio: lee la zona central cada 120 ms y muestra cada producto distinto que pase.
+  async function abrirCamPrecio() {
+    if (camPrecio) return cerrarCamPrecio();
+    const box = $('#precioCam'), st = { stream: null, timer: 0, ultimo: '', t: 0 };
+    camPrecio = st;
+    box.hidden = false; $('#btnPrecioCam').innerHTML = ic('x') + ' Cerrar';
+    $('#precioCamSt').textContent = 'Abriendo la cámara…';
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Este navegador no permite usar la cámara aquí (la página debe abrirse con https).');
+      const [stream] = await Promise.all([navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }), loadZXing()]);
+      if (camPrecio !== st) { stream.getTracks().forEach((t) => t.stop()); return; }
+      st.stream = stream;
+      const v = document.createElement('video');
+      v.setAttribute('playsinline', ''); v.muted = true; v.srcObject = stream;
+      const cont = box.querySelector('.precio-video'); cont.innerHTML = '<div class="reader-frame"><span></span></div>'; cont.prepend(v);
+      await v.play();
+      $('#precioCamSt').textContent = 'Apunta al código de barras dentro del recuadro…';
+      const cv = document.createElement('canvas');
+      const loop = async () => {
+        if (camPrecio !== st) return;
+        if (v.readyState >= 2 && v.videoWidth) {
+          try {
+            const vw = v.videoWidth, vh = v.videoHeight, cw = Math.round(vw * 0.8), ch = Math.round(vh * 0.6), k = Math.min(1, 1280 / cw);
+            cv.width = Math.round(cw * k); cv.height = Math.round(ch * k);
+            const ctx = cv.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(v, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cv.width, cv.height);
+            const r = await decodeImage(ctx.getImageData(0, 0, cv.width, cv.height));
+            const ahora = Date.now();
+            if (r && camPrecio === st && (r.text !== st.ultimo || ahora - st.t > 2500)) { st.ultimo = r.text; st.t = ahora; consultarCodigo(r.text); }
+          } catch (e) { /* cuadro ilegible */ }
+        }
+        st.timer = setTimeout(loop, 120);
+      };
+      loop();
+    } catch (err) {
+      cerrarCamPrecio();
+      const r = await ask({ title: 'No se pudo abrir la cámara', html: `<p>${esc(camaraError(err))}</p><p class="small muted">Puedes leer el código desde una <b>foto</b> o escribirlo en el buscador.</p>`,
+        buttons: [{ label: 'Cerrar', value: '' }, { label: 'Leer desde foto', value: 'foto', cls: 'primary' }] });
+      if (r.value === 'foto') $('#filePrecioFoto').click();
+    }
+  }
+  function cerrarCamPrecio() {
+    const st = camPrecio;
+    camPrecio = null;
+    if (!st) return;
+    clearTimeout(st.timer);
+    try { if (st.stream) st.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ya detenido */ }
+    $('#precioCam').querySelector('.precio-video').innerHTML = '';
+    $('#precioCam').hidden = true;
+    $('#btnPrecioCam').innerHTML = ic('scan') + ' Escanear';
+  }
+  $('#btnPrecioCam').onclick = () => abrirCamPrecio();
+  $('#btnPrecioCamStop').onclick = () => cerrarCamPrecio();
+  $('#filePrecioFoto').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    $('#precioRes').innerHTML = '<div class="empty">Buscando el código en la foto…</div>';
+    try {
+      if (tooBig(f)) throw new Error(`La foto pesa más de ${MAX_MB} MB.`);
+      const r = await decodeImage(f);
+      if (r) consultarCodigo(r.text);
+      else { beep(false); $('#precioRes').innerHTML = `<div class="card precio-card precio-no">${ic('alert')}<div><b>No se encontró ningún código en la foto.</b><p class="small muted">Acércate, enfoca y que el código quede derecho y con buena luz.</p></div></div>`; }
+    } catch (err) { $('#precioRes').innerHTML = `<div class="empty">${esc(err.message || 'No se pudo leer la foto.')}</div>`; }
   };
 
   async function readSheetRows(f) {

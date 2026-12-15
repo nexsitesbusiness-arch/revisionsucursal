@@ -30,6 +30,13 @@ App web para revisar el pedido que llega a la sucursal sin buscar producto por p
 
 En **Nuevo pedido → Guía de despacho** se pega el enlace de Acepta de la guía o la lista de guías copiada del portal (se crea un pedido por guía, para su sucursal). También se puede subir el XML ("vista XML" de Acepta). La app toma la sucursal, los productos, las cantidades, los lotes y los vencimientos, y pone el código de barras desde el maestro. Una guía ya cargada no se repite. Ejemplo con datos ficticios: `ejemplos/guia-despacho-ejemplo.xml`.
 
+## Consultar precio
+
+En el inicio, **Consultar precio** (para todos los roles). Se escanea el código de barras con la pistola, la cámara o una foto, o se escribe el código o el nombre. La app muestra el producto y su **precio de venta** en grande, y también lee el DataMatrix de los medicamentos.
+
+- El administrador carga los precios en **Menú → Maestro de productos → Subir precios de venta (Excel)**: una planilla con el código de barras (o Material) y el Precio venta. Ejemplo: `ejemplos/precios-venta-ejemplo.xlsx`. También sirve una columna "Precio venta" o "PVP" dentro del mismo maestro.
+- El precio de venta es distinto del **costo** (el de "Subir costos", usado para el ABC). El costo, y el lote y vencimiento del código, solo los ven la QF y el administrador. El auxiliar ve solo el precio de venta.
+
 ## Colores para ordenar lo recibido
 
 Al recibir un pedido (o contar un inventario), encender **Colores** en la pantalla de conteo. Cada producto queda en uno de 6 colores: Verde, Amarillo, Morado, Azul, Rojo o Naranjo. Se usa con una caja dividida en 6 de esos colores: al escanear, aparece una franja grande con el color ("AMARILLO · CEFALMIN") y el producto se deja en esa división.
@@ -63,7 +70,7 @@ Sin costos cargados, el orden ABC y los grupos aleatorios se calculan por unidad
 
 ## Planillas de ejemplo (`ejemplos/`)
 
-Para probar sin datos reales. Cefalmin (**7800038041210**) y Naproxeno (**7800007176394**) usan sus códigos reales; los demás productos son ficticios (EAN válidos).
+Para probar sin datos reales. Cefalmin (**7800038041210**) y Naproxeno (**7800007176394**) usan sus códigos reales; los demás productos son ficticios (EAN válidos). Los precios de `precios-venta-ejemplo.xlsx` son inventados.
 
 | Archivo | Para qué |
 |---|---|
