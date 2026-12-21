@@ -297,14 +297,29 @@
   // Defensa extra: los mapas por producto siempre como objetos.
   function normDoc(d) {
     ['counts', 'evid', 'review', 'recount', 'venc'].forEach((k) => { if (Array.isArray(d[k]) || (k in d && !d[k])) d[k] = {}; });
-    ['extras', 'log', 'samples'].forEach((k) => { if (k in d && !Array.isArray(d[k])) d[k] = []; });
+    ['extras', 'log', 'samples', 'tramos'].forEach((k) => { if (k in d && !Array.isArray(d[k])) d[k] = []; });
+    // Cantidades siempre como número y fechas de vencimiento solo con forma aaaa-mm-dd (lo que se muestra en pantalla).
+    const num = (v) => (Number.isFinite(+v) ? +v : 0);
+    if (d.counts) for (const k of Object.keys(d.counts)) d.counts[k] = num(d.counts[k]);
+    if (d.extras) d.extras = d.extras.filter((x) => x && typeof x === 'object').map((x) => ({ ...x, id: String(x.id ?? ''), cantidad: num(x.cantidad) }));
+    if (d.venc) for (const k of Object.keys(d.venc)) if (!/^\d{4}-\d{2}-\d{2}$/.test(d.venc[k])) delete d.venc[k];
+    if (d.tramos) d.tramos = d.tramos.filter((t) => t && typeof t === 'object').map((t) => ({ ...t, n: num(t.n), ...(t.pausaMin !== undefined ? { pausaMin: Math.min(30, Math.max(1, Math.round(num(t.pausaMin)) || 5)) } : {}) }));
     return d;
   }
   async function loadServerData() {
     const [c, d, a] = await Promise.all([api('catalogo.php'), api('documentos.php'), api('ajustes.php').catch(() => null)]);
     catalog = c.catalogo || { items: [] };
     if (a && a.ajustes) { setAjustes(a.ajustes, false); aplicarUsoMapa(); }
-    try { const cm = await api('colores.php'); if (cm && cm.colores) { colorMap = cm.colores; guardarColores(); } } catch (e) { /* sin colores guardados */ }
+    // Colores: manda los que esta tablet asignó sin conexión (el servidor conserva el primero que llegó) y usa el mapa común.
+    try {
+      const cm = await api('colores.php');
+      if (cm && cm.colores) {
+        const pend = Object.entries(colorMap).filter(([k, v]) => !(k in cm.colores) && Number.isInteger(v)).slice(0, 2000);
+        colorMap = cm.colores;
+        if (pend.length) { try { colorMap = (await api('colores.php', { method: 'POST', body: { nuevos: Object.fromEntries(pend) } })).colores || colorMap; } catch (e) { pend.forEach(([k, v]) => { colorMap[k] = v; }); } }
+        guardarColores();
+      }
+    } catch (e) { /* sin colores guardados */ }
     catIdx = null;
     db.orders = (d.documentos || []).map(normDoc);
   }
@@ -439,10 +454,36 @@
     $('#dlgActions').innerHTML = buttons.map((b) =>
       `<button class="btn ${b.cls || ''}" value="${esc(b.value)}">${esc(b.label)}</button>`).join('');
     return new Promise((resolve) => {
+      // Pistola con el aviso abierto: escribe muy rápido (menos de ~35 ms por tecla) y termina con Enter.
+      // Esa lectura no debe ir al campo del aviso ni aceptarlo: se saca del campo y queda en fila para contarse
+      // al cerrar el aviso. Los campos marcados con data-scan="ok" (por ejemplo "Código de barras") sí la reciben.
+      const pist = { buf: '', t0: 0, t: 0 };
+      const onPistola = (e) => {
+        if ($('#view-count').hidden || !current || current.finishedAt) return;
+        const el = e.target;
+        if (el && el.dataset && el.dataset.scan === 'ok') return;
+        const ahora = e.timeStamp;
+        if (e.key === 'Enter') {
+          const v = pist.buf; pist.buf = '';
+          if (!(v.length >= 6 && /\d{6,}/.test(v) && ahora - pist.t0 <= v.length * 35 + 80)) return;
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (el && el.tagName === 'INPUT' && el.value.endsWith(v)) el.value = el.value.slice(0, -v.length);
+          colaCodigos.push(v);
+          beep(true);
+          return;
+        }
+        if (e.key.length !== 1) return;
+        if (ahora - pist.t > 60) { pist.buf = ''; pist.t0 = ahora; }
+        pist.buf += e.key; pist.t = ahora;
+      };
+      document.addEventListener('keydown', onPistola, true);
       dlg.onclose = () => {
+        document.removeEventListener('keydown', onPistola, true);
         const fields = {};
         dlg.querySelectorAll('#dlgBody [name]').forEach((el) => { if ((el.type === 'radio' || el.type === 'checkbox') && !el.checked) return; fields[el.name] = el.value; });
         resolve({ value: dlg.returnValue, fields });
+        // Lecturas que llegaron con el aviso abierto y que nadie está procesando: se cuentan ahora.
+        setTimeout(() => { if (!busy && colaCodigos.length && !$('#dlg').open) handleCode(colaCodigos.shift(), { enCola: true }); }, 0);
       };
       // Enter en un campo = botón principal (no el primer botón del formulario).
       const main = buttons.find((b) => b.cls === 'primary') || buttons[buttons.length - 1];
@@ -452,7 +493,8 @@
       dlg.returnValue = '';
       dlg.showModal();
       const first = dlg.querySelector('#dlgBody input');
-      if (first) setTimeout(() => first.focus(), 50);
+      // Foco al primer campo, salvo que la persona ya esté escribiendo en otro campo del aviso.
+      if (first) setTimeout(() => { const a = document.activeElement; if (!(dlg.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) first.focus(); }, 50);
     });
   }
 
@@ -978,7 +1020,7 @@
     show('order', current.nombre);
     audit(`Abrió ${T(current).doc}`, { detalle: current.finishedAt ? 'finalizado' : 'abierto' });
     $('#orderTitle').textContent = current.nombre;
-    $('#orderMeta').textContent = `${T(current).Doc}${current.sucursal ? ' · ' + current.sucursal : ''}${current.fechaSistema ? ' · ' + fechaDoc(current) : ''} · ${current.items.length} productos`;
+    $('#orderMeta').textContent = `${T(current).Doc}${current.sucursal ? ' · ' + current.sucursal : ''}${current.fechaSistema ? ' · ' + fechaDoc(current) : ''}${esCiego() ? ' · recepción a ciegas' : ` · ${current.items.length} productos`}`;
     $('#shareWhat').textContent = current.tipo === 'inventario' ? 'del sistema' : 'enviadas';
     const x = orderStatus(current);
     $('#orderProgress').textContent = current.finishedAt ? `Finalizado ${fmtDate(current.finishedAt)}${current.contadoPor ? ' · contó ' + current.contadoPor : ''}${current.verifiedAt ? ' · aprobado por ' + (current.verifiedBy || 'QF') : isStaff() ? ' · por verificar' : ' · en revisión de la QF'}`
@@ -1177,7 +1219,7 @@
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
     const box = $('#evPhotos');
     const draw = () => {
-      box.innerHTML = fotos.length ? fotos.map((fid) => `<span class="thumb"><img data-photo="${fid}" alt="Foto de evidencia">
+      box.innerHTML = fotos.length ? fotos.map((fid) => `<span class="thumb"><img data-photo="${esc(fid)}" alt="Foto de evidencia">
         <button type="button" class="thumb-del" data-fdel="${fid}" aria-label="Quitar foto">${ic('x')}</button></span>`).join('')
         : '<span class="muted small">Sin fotos todavía.</span>';
       fillPhotos(box);
@@ -1389,7 +1431,7 @@
       const filas = g.filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
       const total = filas.reduce((s, f) => s + f.n, 0);
       return `<div class="grp-sum"><div class="grp-head" style="background:${g.c.c};color:${g.c.t}"><b>${g.c.n}</b><span>${filas.length} ${filas.length === 1 ? 'producto' : 'productos'} · ${total} unid. contadas</span></div>
-        <ul>${filas.map((f) => `<li class="${f.n ? '' : 'muted'}"><span>${esc(f.nombre)}</span><b>${f.n || '—'}</b></li>`).join('')}</ul></div>`;
+        <ul>${filas.map((f) => `<li class="${f.n ? '' : 'muted'}"><span>${esc(f.nombre)}</span><b>${f.n ? esc(f.n) : '—'}</b></li>`).join('')}</ul></div>`;
     }).join('');
     ask({ title: 'Resumen por color', html: `<p class="small muted">Cada grupo es una división de la caja. "—" = todavía sin contar.</p>${html}`, buttons: [{ label: 'Cerrar', value: '', cls: 'primary' }] });
   };
@@ -1408,17 +1450,18 @@
     if (c) $('#catFilter').hidden = true;
     $('#btnAddExtra').innerHTML = ic('plus') + (c ? ' Agregar a mano' : ' No está en la lista');
     $('#ciegoAviso').hidden = !c;
+    $('#btnRackMap').hidden = c; // el mapa marca lo que no está en la guía: no se usa a ciegas
   }
   function extraLi(x, st) {
     const col = coloresOn ? colorDe(x) : null;
-    return `<li class="item ${st ? 'extra' : 'extra-aux done'}${col ? ' con-color' : ''}" data-xid="${x.id}"${col ? ` style="--grp:${col.c}"` : ''}>
+    return `<li class="item ${st ? 'extra' : 'extra-aux done'}${col ? ' con-color' : ''}" data-xid="${esc(x.id)}"${col ? ` style="--grp:${col.c}"` : ''}>
         <span class="st">${ic(st ? 'alert' : 'check')}</span>
         <div class="info"><div class="name">${col ? `<span class="grp-chip" style="background:${col.c};color:${col.t}">${col.n}</span> ` : ''}${esc(x.producto)}</div>
-          <div class="meta">${[x.codigo && `<span class="mono">${esc(x.codigo)}</span>`, x.lote && `Lote <b class="mono">${esc(x.lote)}</b>`, st && esc(x.motivo)].filter(Boolean).join(' · ')}</div></div>
+          <div class="meta">${[x.codigo && `<span class="mono">${esc(x.codigo)}</span>`, !esCiego() && x.lote && `Lote <b class="mono">${esc(x.lote)}</b>`, st && esc(x.motivo)].filter(Boolean).join(' · ')}</div></div>
         ${evButton(current, x.id, 'data-xact')}
         <div class="stepper">
           <button class="step" data-xact="dec" aria-label="Restar">${ic('minus')}</button>
-          <input class="qty" type="number" min="0" value="${x.cantidad}" data-xact="set" aria-label="Cantidad">
+          <input class="qty" type="number" min="0" value="${esc(x.cantidad)}" data-xact="set" aria-label="Cantidad">
           <button class="step" data-xact="inc" aria-label="Sumar">${ic('plus')}</button>
         </div></li>`;
   }
@@ -1438,7 +1481,7 @@
     const n = qty(i);
     const ciego = esCiego();
     const col = coloresOn ? colorDe(i) : null;
-    const meta = [
+    const meta = ciego ? [i.codigo && `<span class="mono">${esc(i.codigo)}</span>`] : [
       i.sku && `<b class="mono">${esc(i.sku)}</b>`,
       i.codigo && `<span class="mono">${esc(i.codigo)}</span>`,
       !ciego && i.lote && `Lote <b class="mono">${esc(i.lote)}</b>`,
@@ -1559,12 +1602,13 @@
     if (btn.dataset.act === 'evid') return openEvidence(item.id, item.producto + (item.lote ? ' · ' + item.lote : ''), renderCount);
     setCount(item, qty(item) + (btn.dataset.act === 'inc' ? 1 : -1));
     if (btn.dataset.act === 'inc') mostrarColor(item);
+    else if (esCiego() && !qty(item)) pintarCiego();
   });
   $('#countList').addEventListener('change', (e) => {
     if (!e.target.classList.contains('qty')) return;
     if (e.target.dataset.xact) return; // agregado (recepción a ciegas): lo maneja onExtraChange
     const item = current.items.find((i) => i.id === e.target.closest('li').dataset.id);
-    if (item) setCount(item, parseNum(e.target.value));
+    if (item) { setCount(item, parseNum(e.target.value)); if (esCiego() && !qty(item)) pintarCiego(); }
   });
   $('#countList').addEventListener('focusin', (e) => { if (e.target.classList.contains('qty')) e.target.select(); });
 
@@ -1605,6 +1649,11 @@
     save();
     renderExtras();
     renderProgress();
+    // Colores: lo agregado también va a una división de la caja (el mismo producto, al mismo color).
+    if (coloresOn) {
+      if (colorDe(ex)) mostrarColor(ex);
+      else asignarColores({ items: current.items.concat(current.extras) }).then(() => { if (!current || !current.extras.includes(ex)) return; mostrarColor(ex); renderExtras(); });
+    }
     return ex;
   }
 
@@ -1647,7 +1696,7 @@
   $('#btnAddExtra').onclick = async () => {
     const r = await ask({ title: esCiego() ? 'Agregar producto a mano' : 'Producto que no está en la lista',
       html: `<label>Producto<input name="producto"></label>
-        <label>Código de barras<input name="codigo" inputmode="numeric"></label>
+        <label>Código de barras<input name="codigo" inputmode="numeric" data-scan="ok"></label>
         <label>Lote<input name="lote"></label>
         <label>Cantidad<input name="cantidad" type="number" min="1" value="1"></label>`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Agregar', value: 'ok', cls: 'primary' }] });
@@ -1704,19 +1753,12 @@
     if (!matches.length && esCiego()) {
       // A ciegas no se avisa que el producto no venía en la guía: se registra igual que los demás.
       const t = T(current);
-      let nombre = cat && cat.nombre;
-      if (!nombre) {
-        const r = await ask({ title: 'Producto sin nombre en el maestro', html: `<p class="mono">${esc(raw)}</p>${scannedLote ? `<p>Lote leído: <b class="mono">${esc(scannedLote)}</b></p>` : ''}
-          <label>Nombre del producto<input name="producto" placeholder="Ej: Ibuprofeno 400mg"></label>`,
-          buttons: [{ label: 'Ignorar', value: '' }, { label: 'Agregar', value: 'ok', cls: 'primary' }] });
-        if (r.value !== 'ok') return;
-        nombre = r.fields.producto.trim() || 'Producto sin nombre (' + raw + ')';
-      }
+      // Sin preguntar nada (una pregunta solo para algunos códigos delataría cuáles vienen en la guía).
+      const nombre = (cat && cat.nombre) || `Código ${gs1 ? gs1.gtin : raw} (sin nombre en el maestro)`;
       const ex = addExtra({ codigo: cat && cat.ean ? cat.ean : (gs1 ? gs1.gtin : raw), sku: cat ? cat.sku : '', producto: nombre, lote: scannedLote, motivo: t.extra }, amount);
       if (gs1 && gs1.vencimiento) checkExpiry(ex, gs1.vencimiento);
       beep(true);
       flash(`${ic('check')}<span>${esc(ex.producto)}${scannedLote ? ' · ' + esc(scannedLote) : ''} — escaneados <b>${ex.cantidad}</b></span>`, 'ok');
-      if (coloresOn) { if (!colorDe(ex)) await asignarColores({ items: current.items.concat(current.extras) }); mostrarColor(ex); pintarCiego(); }
       return;
     }
     if (!matches.length) {
@@ -1747,7 +1789,7 @@
         const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: scannedLote, motivo: 'Lote distinto al enviado' }, amount);
         if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento); // el vencimiento se audita igual
         // El auxiliar (y cualquiera en recepción a ciegas) no recibe aviso de error: solo confirma lo registrado.
-        mostrarColor(matches[0]); // mismo producto, misma división de la caja
+        if (esCiego()) { beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · ${esc(scannedLote)} — escaneados <b>${exL.cantidad}</b></span>`, 'ok'); return; }
         if (!revela()) { beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(scannedLote)} — registrado</span>`, 'ok'); return; }
         beep(false);
         flash(`${ic('alert')}<span><b>Lote incorrecto</b> · ${esc(matches[0].producto)}<br>Leído: <b class="mono">${esc(scannedLote)}</b> · En el pedido: <b class="mono">${esc(expected)}</b></span>`, 'err');
@@ -1756,18 +1798,8 @@
     } else if (matches.length === 1) {
       target = matches[0];
     } else if (esCiego()) {
-      // A ciegas no se muestran los lotes de la guía: se pide el lote que se ve en la caja.
-      const r = await ask({ title: matches[0].producto, html: '<p>¿Qué lote dice la caja?</p><label>Lote<input name="otro" autocomplete="off"></label><p class="small muted">Si no se ve, déjalo vacío.</p>',
-        buttons: [{ label: 'Cancelar', value: '' }, { label: 'Registrar', value: 'otro', cls: 'primary' }] });
-      if (r.value !== 'otro') return;
-      const lote = r.fields.otro.trim();
-      target = lote ? matches.find((i) => normLote(i.lote) === normLote(lote)) : matches[0];
-      if (!target) {
-        const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote, motivo: 'Lote distinto al enviado' }, amount);
-        if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
-        beep(true); flash(`${ic('check')}<span>${esc(matches[0].producto)} · lote ${esc(lote)} — registrado</span>`, 'ok'); mostrarColor(matches[0]);
-        return;
-      }
+      // A ciegas no se pregunta el lote (la pregunta delataría que la guía trae varios): va al primero y la QF lo revisa.
+      target = matches[0];
     } else {
       // Mismo producto con varios lotes: preguntamos cuál es.
       const r = await ask({ title: matches[0].producto,
@@ -1781,7 +1813,6 @@
         else {
           const exL = addExtra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: r.fields.otro.trim(), motivo: 'Lote distinto al enviado' }, amount);
           if (gs1 && gs1.vencimiento) checkExpiry(exL, gs1.vencimiento);
-          mostrarColor(matches[0]);
           if (!revela()) { beep(true); flash(`${ic('check')}<span>Lote ${esc(r.fields.otro.trim())} — registrado</span>`, 'ok'); return; }
           beep(false);
           flash(`${ic('alert')}<span>El lote no corresponde al pedido. Quedó registrado como diferencia.</span>`, 'err');
@@ -1864,7 +1895,7 @@
     if (e.key !== 'Enter') return;
     const v = $('#search').value.trim();
     if (!v) return;
-    const isCode = /^[\]\(]?[\w\u001d()\]]{6,}$/.test(v) && /\d{6,}/.test(v);
+    const isCode = (/^[\]\(]?[\w\u001d()\]]{6,}$/.test(v) && /\d{6,}/.test(v)) || (esCiego() && /^\d{4,}$/.test(v));
     const c = normCode(GS1.parse(v)?.gtin || v);
     const exact = current.items.some((i) => (i.codigo && normCode(i.codigo) === c) || (i.sku && normCode(i.sku) === c)) || !!catalogFind(c);
     if (isCode || exact) {
@@ -2068,6 +2099,8 @@
       g.lecturas.push(c); groups.set(k, g);
     }
     for (const g of groups.values()) { g.raws = unirMismaCaja(g.lecturas).map((c) => c.text); g.n = g.raws.length; }
+    // A ciegas no se separa lo que viene en la guía: todo se muestra igual (nombre del maestro o el código) y todo se suma.
+    if (esCiego()) for (const g of groups.values()) if (!g.nombre) { const cat = catalogFind(g.code); g.nombre = cat ? cat.nombre : `Código ${g.code}`; }
     const known = [...groups.values()].filter((g) => g.nombre), unknown = [...groups.values()].filter((g) => !g.nombre);
     const nCajas = [...groups.values()].reduce((t, g) => t + g.n, 0);
     const r = await ask({ title: `Se detectaron ${codes.length} códigos en la foto${nCajas !== codes.length ? ` · ${nCajas} ${nCajas === 1 ? 'caja' : 'cajas'}` : ''}`,
@@ -2652,7 +2685,7 @@
       <tbody>${shown.map((r) => {
         const rv = r.review;
         const revTxt = rv ? (rv.decision === 'corregida' ? `Corregida a ${rv.cantidad}` : 'Cantidad correcta') : '';
-        return `<tr data-rid="${r.id}" class="${rv ? 'verified' : ''}">
+        return `<tr data-rid="${esc(r.id)}" class="${rv ? 'verified' : ''}">
         <td data-label="Clase">${r.abc ? `<span class="abc ${r.abc}">${r.abc}</span>` : ''}${r.sinCosto ? '<span class="pill warn" title="Este producto no tiene costo: no se puede valorizar">sin costo</span>' : ''}</td>
         <td data-label="Producto" class="c-prod"><b>${esc(r.producto)}</b><div class="sub">${[r.sku && `<span class="mono">${esc(r.sku)}</span>`, r.codigo && `<span class="mono">${esc(r.codigo)}</span>`, r.lote && `Lote <span class="mono">${esc(r.lote)}</span>`, r.categoria && esc(r.categoria)].filter(Boolean).join(' · ')}</div>
           <div class="state-cell" style="margin-top:6px"><span class="pill ${r.dif === 0 ? 'ok' : r.dif < 0 ? 'bad' : 'warn'}">${esc(r.estado)}</span>${r.muestra ? '<span class="pill sample">Aleatoria</span>' : ''}${vencPill(r.id)}</div>${evHtml(r.id)}</td>
@@ -2839,13 +2872,13 @@
     const f = (current.venc || {})[id];
     if (!f) return '';
     const d = daysTo(f);
-    return d < 0 ? `<span class="pill bad">Vencido ${fmtDay(f)}</span>` : `<span class="pill warn">Vence ${fmtDay(f)}</span>`;
+    return d < 0 ? `<span class="pill bad">Vencido ${esc(fmtDay(f))}</span>` : `<span class="pill warn">Vence ${esc(fmtDay(f))}</span>`;
   }
   function evHtml(id) {
     const ev = evOf(current, id);
     if (!ev) return '';
     return `<div class="ev-line">${ev.motivo ? `<b>${esc(ev.motivo)}</b>` : ''}${ev.motivo && ev.nota ? ' · ' : ''}${esc(ev.nota)}</div>
-      ${ev.fotos.length ? `<div class="thumbs">${ev.fotos.map((fid) => `<span class="thumb"><img data-photo="${fid}" data-view="${fid}" alt="Foto de evidencia"></span>`).join('')}</div>` : ''}`;
+      ${ev.fotos.length ? `<div class="thumbs">${ev.fotos.map((fid) => `<span class="thumb"><img data-photo="${esc(fid)}" data-view="${esc(fid)}" alt="Foto de evidencia"></span>`).join('')}</div>` : ''}`;
   }
   $('#resultsTable').addEventListener('click', (e) => {
     const v = e.target.closest('[data-view]');

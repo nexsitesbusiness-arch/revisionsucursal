@@ -34,7 +34,7 @@ En **Nuevo pedido → Guía de despacho** se pega el enlace de Acepta de la guí
 
 En **Menú → Ajustes del conteo → Recepción de pedidos**, el administrador elige **Con lista** o **A ciegas**.
 
-- **A ciegas**, la guía se sube igual, pero quien recibe no ve qué trae: solo escanea, y la pantalla muestra lo que va escaneando. No avisa si un producto no venía o si el lote es distinto.
+- **A ciegas**, la guía se sube igual, pero quien recibe no ve qué trae: solo escanea, y la pantalla muestra lo que va escaneando. No avisa si un producto no venía o si el lote es distinto, ni pregunta nombre o lote: todo se confirma igual ("… — escaneados 1").
 - Al terminar, la QF (y el administrador) ve el detalle completo comparado con la guía: lo que no llegó, lo que faltó, lo que sobró y los lotes distintos.
 - Solo aplica a pedidos; los inventarios siguen igual.
 

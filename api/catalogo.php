@@ -28,6 +28,8 @@ if (method() === 'PUT') {
     if (count($items) > 100000) fail('El maestro tiene demasiados productos.');
     $c = ['items' => $items, 'actualizado' => now_ms(), 'archivo' => mb_substr((string) ($in['catalogo']['archivo'] ?? ''), 0, 200), 'precios' => mb_substr((string) ($in['catalogo']['precios'] ?? ''), 0, 200), 'ventas' => mb_substr((string) ($in['catalogo']['ventas'] ?? ''), 0, 200)];
     q('INSERT INTO configuracion (clave, valor, actualizado_por) VALUES ("catalogo", ?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor), actualizado_por = VALUES(actualizado_por)', [json_encode($c, JSON_UNESCAPED_UNICODE), $u['id']]);
+    $conCosto = count(array_filter($items, fn($p) => $p['precio'] > 0)); $conVenta = count(array_filter($items, fn($p) => $p['venta'] > 0));
+    audit_server('Servidor: maestro actualizado', ['detalle' => count($items) . " productos · $conCosto con costo · $conVenta con precio de venta" . ($c['archivo'] ? ' · ' . $c['archivo'] : '')]);
     out(['ok' => true, 'catalogo' => $c]);
 }
 fail('Método no permitido.', 405);

@@ -29,7 +29,9 @@
     // Prefijos de simbología: ]d2 (DataMatrix), ]C1 (GS1-128), ]Q3 (QR)
     s = s.replace(/^\][A-Za-z]\d/, '');
     if (s.startsWith(GS)) s = s.slice(1);
-    if (!/^(01|02|00)\d/.test(s)) return null;
+    // Solo es GS1 si trae el GTIN completo (01/02 + 14 dígitos) o un SSCC (00 + 18). Así un UPC-A o EAN que
+    // empieza con 01, 02 o 00 (ej. 012345678905) se lee como código normal y no se corta.
+    if (!/^(?:0[12]\d{14}|00\d{18})/.test(s)) return null;
 
     const out = {};
     let i = 0;

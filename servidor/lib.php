@@ -255,6 +255,10 @@ function doc_for_user(array $d, array $u): array {
     unset($d['review'], $d['recount'], $d['samples'], $d['recountBy'], $d['venc'], $d['obsCierre']);
     return doc_fix_maps($d);
 }
+// Una revisión de la QF vale solo si dice "correcta" o "corregida" y trae la observación (obligatoria).
+function rev_ok($rv): bool {
+    return is_array($rv) && in_array($rv['decision'] ?? '', ['correcta', 'corregida'], true) && trim((string) ($rv['obs'] ?? '')) !== '';
+}
 // Resumen para listar documentos sin enviar todos los productos.
 function doc_resumen(array $d): array {
     $counts = (array) ($d['counts'] ?? []);
@@ -273,7 +277,7 @@ function doc_resumen(array $d): array {
         $rv = $rev[$id] ?? null;
         $fin = is_array($rv) && ($rv['decision'] ?? '') === 'corregida' && is_numeric($rv['cantidad'] ?? null) ? (float) $rv['cantidad'] : $c;
         if (abs($fin - (float) ($it['cantidad'] ?? 0)) > 1e-9) $desv++;
-        if (($dif || isset($sample[$id])) && !isset($rev[$id]) && !isset($old[$id])) $pend++;
+        if (($dif || isset($sample[$id])) && !rev_ok($rev[$id] ?? null) && !isset($old[$id])) $pend++;
     }
     foreach ($d['extras'] ?? [] as $x) {
         $c = (float) ($x['cantidad'] ?? 0);
@@ -281,7 +285,7 @@ function doc_resumen(array $d): array {
         $rv = $rev[$x['id'] ?? ''] ?? null;
         $fin = is_array($rv) && ($rv['decision'] ?? '') === 'corregida' && is_numeric($rv['cantidad'] ?? null) ? (float) $rv['cantidad'] : $c;
         if ($fin != 0) $desv++;
-        if ($c != 0) { if (!isset($rev[$x['id'] ?? '']) && !isset($old[$x['id'] ?? ''])) $pend++; }
+        if ($c != 0) { if (!rev_ok($rev[$x['id'] ?? ''] ?? null) && !isset($old[$x['id'] ?? ''])) $pend++; }
     }
     return [
         'tipo' => $d['tipo'] ?? 'pedido', 'nombre' => $d['nombre'] ?? '', 'sucursal' => $d['sucursal'] ?? '', 'fechaSistema' => $d['fechaSistema'] ?? '', 'guia' => $d['guia'] ?? null,

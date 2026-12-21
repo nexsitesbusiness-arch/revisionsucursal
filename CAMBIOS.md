@@ -2,13 +2,35 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 21-12-2026 · Revisión general: 7 correcciones
+
+Cuatro revisiones en paralelo (servidor, sin servidor y demo publicada, seguridad, uso real) encontraron estos problemas. Todos quedan corregidos y cada uno con su prueba.
+
+1. **Pistola con un diálogo abierto:** si se escaneaba mientras había una ventana abierta (por ejemplo, "Producto que no está en la lista"), el código se escribía en el nombre y el Enter la confirmaba: se creaba un producto falso. Ahora la lectura se aparta, la ventana sigue abierta y el código se cuenta al cerrarla (`ask()` + `colaCodigos`).
+2. **Cursor que saltaba en las ventanas:** al abrir una ventana, el cursor podía volver al primer campo mientras se escribía en otro. Ya no se mueve si se está escribiendo en la ventana. Era la causa de la falla intermitente de la prueba completa.
+3. **Códigos que empiezan con 01 o 00:** un EAN/UPC común como `012345678905` se leía como GS1 y quedaba cortado (no encontraba el producto). Ahora solo se toma como GS1 si trae el GTIN completo (01/02 + 14 dígitos, o 00 + 18).
+4. **El servidor limpia lo que manda la tablet:** conteos, agregados, evidencias, historial, tramos, vencimientos, revisiones y muestras se revisan campo por campo (números como números, ids sin símbolos, textos con largo máximo, fechas como fechas). Así nadie puede guardar código malicioso que después se muestre a otra persona. La app además escapa esos datos al mostrarlos.
+5. **Recepción a ciegas sin pistas:** la cabecera ya no dice cuántos productos trae la guía; todas las filas muestran lo mismo (solo el código, sin lote); un lote distinto o un producto que no venía confirman igual que cualquier lectura ("… — escaneados 1"); no se pregunta el nombre ni el lote; se oculta el mapa del rack (habría mostrado la guía). Al bajar un producto a 0 desaparece de la lista.
+6. **Colores en lo agregado a mano:** "No está en la lista" ahora también da color y muestra la franja, y entra al resumen por color.
+7. **Servidor más estricto:**
+   - Una revisión de la QF cuenta solo si tiene decisión válida (correcta/corregida) y observación; sin observación sigue pendiente y no se puede aprobar.
+   - La revisión aleatoria ya hecha no se puede borrar ni cambiar, y solo con productos del documento.
+   - La bitácora del servidor registra por su cuenta: documento creado, conteo cerrado, documento aprobado (con la observación del cierre), documento reabierto y maestro actualizado. Ya no depende de que la tablet lo informe.
+   - Colores: los productos del maestro siempre pueden guardar color; los que no están en el maestro, hasta 5.000 (antes una tablet podía llenar la lista y bloquear los colores de todos). Dos tablets que guardan a la vez ya no chocan. Los colores asignados sin conexión se suben al volver.
+- Pruebas:
+  - `smoke_api.sh`: **127 de 127** (17 nuevas: datos maliciosos, revisión sin observación, muestras, bitácora del servidor, tope de colores).
+  - `gs1_codigos.js` (nueva, node): 8 de 8.
+  - Colores: 4 pruebas nuevas (agregado a mano y pistola con ventana abierta). Ciego: 3 nuevas (29 de 29 con servidor, 28 de 28 sin servidor).
+  - Regresión: proceso completo 58 de 58 (5 veces seguidas sin falla) y 54 de 54 sin servidor; auditoría 23, guía 12, precios 21/20, simulación y AR sin fallas.
+- **Pendiente (menor, para otra entrega):** el nombre de quien contó lo puede mandar la tablet; la lista de documentos lee 500 antes de filtrar por sucursal; se pueden subir fotos de evidencia después de aprobar; el auxiliar recibe el lote esperado y la cantidad de productos del documento (no se muestran a ciegas); el service worker guarda también respuestas con error; la bitácora acepta acciones escritas por la tablet (el usuario, la IP y la hora sí los pone el servidor).
+
 ## 15-12-2026 · Recepción de pedidos a ciegas
 
 - **Nuevo ajuste "Recepción de pedidos"** en Menú → Ajustes del conteo (solo el administrador): **Con lista** (como hasta ahora) o **A ciegas**.
 - **A ciegas**, la guía se sube igual, pero quien recibe no ve qué trae:
   - Al empezar la lista está vacía; va mostrando solo lo que se escanea, con un aviso de "Recepción a ciegas".
   - Lo que no venía en la guía se agrega solo, sin preguntar, y va en la misma lista (no aparte).
-  - No hay avisos de lote distinto ni se muestran los lotes, vencimientos o costos de la guía. Si el producto viene en varios lotes, se pregunta qué lote dice la caja.
+  - No hay avisos de lote distinto ni se muestran los lotes, vencimientos o costos de la guía. Si el producto viene en varios lotes, se suma al primero (no se pregunta, para no revelar la guía).
   - El avance dice "N productos escaneados · M unid.", sin total. En el inicio, el auxiliar ve "recepción a ciegas" en lugar de cuántos productos trae la guía.
   - Al terminar: "Escaneaste N productos". Lo no escaneado se toma como que no llegó.
 - **Colores también a ciegas:** con "Colores" encendido, cada lectura muestra la franja grande con el color de su división (por ejemplo, "AZUL · NAPROXENO"), incluso para lo que no venía en la guía y para un lote distinto (va al mismo color que ese producto). Cada fila muestra su color, y el "Resumen por color" muestra solo lo escaneado. Antes faltaba el color en el lote distinto, en el "+" sobre lo agregado y en las filas de lo agregado.

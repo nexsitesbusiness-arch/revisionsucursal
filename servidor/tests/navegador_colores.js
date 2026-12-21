@@ -42,6 +42,23 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   const chips2 = await P.$$eval('#countList li.item', (l) => l.map((li) => [li.querySelector('.name').textContent.trim(), (li.querySelector('.grp-chip') || {}).textContent]));
   const comunes = chips2.filter((c) => chips.find((x) => x[0] === c[0]));
   ok(comunes.length >= 3 && comunes.every((c) => chips.find((x) => x[0] === c[0])[1] === c[1]) && chips2.every((c) => c[1]), `el siguiente pedido repite los mismos colores (${comunes.length} productos en común) y da color a los nuevos`);
+  // Agregado a mano ("No está en la lista"): también recibe color y entra al resumen
+  await P.click('#btnAddExtra'); await P.waitForSelector('#dlg[open]');
+  await P.fill('#dlgBody [name=producto]', 'CAJA MANUAL PRUEBA'); await P.fill('#dlgBody [name=cantidad]', '3'); await P.click('#dlgActions .primary'); await P.waitForTimeout(400);
+  ok(await P.isVisible('#colorBanner') && /^(VERDE|AMARILLO|MORADO|AZUL|ROJO|NARANJO).*CAJA MANUAL PRUEBA/.test((await P.textContent('#colorBanner')).trim().toUpperCase()), 'un producto agregado a mano también dice a qué color va: ' + (await P.textContent('#colorBanner')).trim());
+  await P.click('#btnColorSum'); await P.waitForSelector('#dlg[open] .grp-sum');
+  ok(/CAJA MANUAL PRUEBA/.test(await P.textContent('#dlgBody')), 'el agregado a mano aparece en el resumen por color');
+  await P.click('#dlgActions .primary'); await P.waitForTimeout(200);
+  // Pistola mientras hay un diálogo abierto: el código no se escribe en el diálogo, queda en fila y se cuenta después
+  const codigo = await P.$$eval('#countList li.item .meta', (l) => (l.map((x) => (x.textContent.match(/\b\d{8,14}\b/) || [])[0]).find(Boolean)) || '');
+  const nombreCod = await P.$$eval('#countList li.item', (l, c) => { const li = l.find((x) => x.querySelector('.meta').textContent.includes(c)); return li ? li.querySelector('.name').textContent.trim() : ''; }, codigo);
+  const antes = Number(await P.inputValue(`#countList li.item:has-text("${nombreCod}") input.qty`)) || 0;
+  await P.fill('#search', '7809999999993'); await P.press('#search', 'Enter'); await P.waitForSelector('#dlg[open] [name=producto]'); await P.waitForTimeout(150);
+  await P.keyboard.type(codigo, { delay: 8 }); await P.keyboard.press('Enter'); await P.waitForTimeout(200);
+  const enDlg = await P.inputValue('#dlgBody [name=producto]').catch(() => 'cerrado');
+  ok(codigo && enDlg === '' && (await P.isVisible('#dlg[open]')), `la pistola con un diálogo abierto no escribe el código en el diálogo ni lo confirma (${codigo})`);
+  await P.click('#dlgActions button[value=""]'); await P.waitForTimeout(700);
+  ok(Number(await P.inputValue(`#countList li.item:has-text("${nombreCod}") input.qty`)) === antes + 1, `al cerrar el diálogo, la lectura que llegó se cuenta (${nombreCod}: ${antes} → ${antes + 1})`);
   if (SERVER) { // otra tablet ve los mismos colores
     const Q = await tablet(); await Q.goto(BASE + '/'); await Q.waitForSelector('#view-login:not([hidden])');
     await Q.fill('#loginUser', 'aux'); await Q.fill('#loginPass', 'Cuenta2026'); await Q.click('#btnLogin'); await Q.waitForSelector('#view-home:not([hidden])');

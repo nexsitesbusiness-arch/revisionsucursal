@@ -42,6 +42,9 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   let vista = (await P.textContent('#view-count')).replace(/\s+/g, ' ');
   ok(await P.isVisible('#ciegoAviso') && !/INSULINA|CEFALMIN|PARACETAMOL|ALCOHOL/.test(vista), 'al empezar no se ve ningún producto de la guía, solo el aviso de recepción a ciegas');
   ok(/0 productos escaneados/.test(await P.textContent('#progressText')) && !(await P.isVisible('#onlyPending')), 'avance sin total ("0 productos escaneados") y sin "Solo sin contar"');
+  const meta = (await P.textContent('#orderMeta')).replace(/\s+/g, ' ');
+  ok(/recepción a ciegas/.test(meta) && !/\d+ productos/.test(meta), 'la cabecera del conteo no dice cuántos productos trae la guía: ' + meta.trim());
+  ok(!(await P.isVisible('#btnRackMap')), 'a ciegas no se ofrece el mapa del rack (mostraría la guía)');
   await escanear('0107800038041210' + '17270131' + '10CF2411'); // en la guía, lote correcto
   await escanear('0107800007176394' + '17270630' + '10XX999');  // en la guía, lote distinto
   await escanear('7801234500044');                               // Losartan: no viene en la guía
@@ -57,9 +60,11 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   await P.click('#dlgActions .primary'); await P.waitForTimeout(200);
   vista = (await P.textContent('#view-count')).replace(/\s+/g, ' ');
   const flashes = (await P.evaluate(() => window.__avisos.join(' | ')));
-  ok(/CEFALMIN[^|]*CF2411 — escaneados 1/.test(flashes) && /XX999 — registrado/.test(flashes) && /LOSARTAN.*escaneados 1/.test(flashes), 'cada lectura confirma lo escaneado: ' + flashes.slice(0, 160));
+  ok(/CEFALMIN[^|]*CF2411 — escaneados 1/.test(flashes) && /XX999 — escaneados 1/.test(flashes) && /LOSARTAN.*escaneados 1/.test(flashes), 'cada lectura confirma lo escaneado: ' + flashes.slice(0, 160));
   ok(/CEFALMIN/.test(vista) && /NAPROXENO/.test(vista) && /LOSARTAN/.test(vista) && /PARACETAMOL/.test(vista), 'la lista muestra lo escaneado (4 productos)');
   ok(!/INSULINA|ALCOHOL|PRODUCTO NUEVO/.test(vista), 'lo no escaneado de la guía sigue oculto');
+  const metas = await P.$$eval('#countList li .meta', (els) => els.map((e) => e.textContent.trim()));
+  ok(metas.length === 4 && metas.every((t) => !/lote|vence|\$/i.test(t)), 'cada fila muestra lo mismo (sin lote ni datos de la guía): ' + metas.join(' / '));
   ok(!/incorrecto|no estaban|no corresponde|P5521|IG2201|NX7781/i.test(vista + flashes), 'sin avisos de lote distinto ni lotes esperados de la guía');
   ok((await P.$$('#countList li.item')).length === 4 && (await P.innerHTML('#extrasBox')).trim() === '', 'lo que no venía en la guía va en la misma lista, no aparte');
   ok(/4 productos escaneados · 4 unid\./.test(await P.textContent('#progressText')), 'avance: "4 productos escaneados · 4 unid."');

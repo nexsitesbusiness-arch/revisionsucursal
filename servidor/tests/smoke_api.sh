@@ -154,6 +154,37 @@ call admin POST documentos.php "$DOC4" >/dev/null; v=$(ver)
 call aux PUT 'documentos.php?id=docaud004' "{\"version\":$v,\"documento\":{\"counts\":{\"c1\":3},\"finishedAt\":1}}" >/dev/null; v=$(ver)
 call qf PUT 'documentos.php?id=docaud004' "{\"version\":$v,\"documento\":{\"review\":{\"c1\":{\"decision\":\"corregida\",\"cantidad\":5,\"obs\":\"estaban en bodega\"}}}}" >/dev/null
 check "La lista cuenta la desviación final (corregida por la QF), igual que el reporte" "$(call qf GET documentos.php >/dev/null; grep -o '"id":"docaud004"[^}]*' "$T/out" | grep -c '"desviaciones":0')" 1
+echo "Datos que manda la tablet (se limpian en el servidor):"
+DOC5='{"documento":{"id":"docaud005","tipo":"inventario","nombre":"Limpieza","sucursal":"CL0099 CENTRO","items":[{"id":"s1","producto":"S1","cantidad":5,"precio":100},{"id":"s2","producto":"S2","cantidad":4,"precio":100}]}}'
+call admin POST documentos.php "$DOC5" >/dev/null; v=$(ver)
+call aux PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"counts\":{\"s1\":\"<img src=x onerror=alert(1)>\",\"s2\":\"4\",\"<b>\":1},\"extras\":[{\"id\":\"<b>x</b>\",\"producto\":\"X\",\"cantidad\":1},{\"id\":\"e1\",\"producto\":\"NUEVO\",\"cantidad\":\"2\",\"raro\":\"<script>\"}],\"venc\":{\"s1\":\"<script>alert(1)</script>\"},\"tramos\":[{\"ini\":1000,\"fin\":2000,\"n\":\"<i>\",\"pausaMin\":99}]}}" >/dev/null; v=$(ver)
+call qf GET 'documentos.php?id=docaud005' >/dev/null
+check "Un conteo con HTML o texto no se guarda (solo números)" "$(grep -c '"counts":{"s2":4}' "$T/out")" 1
+check "Un agregado con id raro se descarta; los campos extra se quitan" "$(grep -o '"extras":\[[^]]*\]' "$T/out" | grep -c '"id":"e1".*"cantidad":2')$(grep -c '<b>\|<script>\|<img\|raro' "$T/out")" 10
+check "Un vencimiento que no es fecha se descarta" "$(grep -c '"venc":{}' "$T/out")" 1
+check "Los tramos quedan con números (pausa máx. 30 min)" "$(grep -c '"n":0,"por":"","pausaMin":30' "$T/out")" 1
+call aux PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"counts\":{\"s2\":4},\"finishedAt\":1}}" >/dev/null; v=$(ver)
+call qf PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"review\":{\"s1\":{\"decision\":\"correcta\",\"obs\":\"   \"},\"e1\":{\"decision\":\"aprobado\",\"obs\":\"x\"}}}}" >/dev/null; v=$(ver)
+check "Una decisión inventada no se guarda" "$(grep -c '"e1":{"decision"' "$T/out")" 0
+check "Revisar sin observación sigue pendiente: no se puede aprobar" "$(call qf PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"x\"}}")" 409
+call qf PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"samples\":[{\"id\":\"m1\",\"estrato\":\"caros\",\"ids\":[\"s2\",\"zz\"]}]}}" >/dev/null; v=$(ver)
+check "La revisión aleatoria queda con productos del documento" "$(grep -c '"samples":\[{"id":"m1".*"ids":\["s2"\]' "$T/out")" 1
+call qf PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"samples\":[]}}" >/dev/null; v=$(ver)
+check "Una revisión aleatoria hecha no se puede borrar" "$(grep -c '"id":"m1"' "$T/out")" 1
+check "Lo salido en la muestra también queda pendiente" "$(call qf PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"review\":{\"s1\":{\"decision\":\"correcta\",\"obs\":\"ok\"}},\"verifiedAt\":1,\"obsCierre\":\"x\"}}")" 409
+echo "Bitácora del servidor (hitos que no dependen de la tablet):"
+call admin GET 'bitacora.php?limite=500' >/dev/null
+for a in "Servidor: documento creado" "Servidor: conteo cerrado" "Servidor: documento aprobado" "Servidor: documento reabierto" "Servidor: maestro actualizado"; do
+  check "Queda en la bitácora: $a" "$([ "$(grep -c "$a" "$T/out")" -gt 0 ] && echo si)" si
+done
+check "El aprobado guarda la observación de cierre" "$(grep -o 'Servidor: documento aprobado[^}]*' "$T/out" | grep -c 'Sin novedades en bodega')" 1
+echo "Tope de colores fuera del maestro:"
+for i in 1 2 3; do
+  js=$(python3 -c "import json,sys; i=int(sys.argv[1]); print(json.dumps({'nuevos':{'c:9%07d'%(i*10000+k):k%6 for k in range(2000)}}))" "$i")
+  call aux POST colores.php "$js" >/dev/null
+done
+check "No se guardan más de 5.000 productos fuera del maestro" "$(grep -o '"[cn]:[^"]*"\|"m:[0-9]*"' "$T/out" | grep -vc '"m:100990"')" 5000
+check "Los del maestro sí se guardan aunque se llegue al tope" "$(call aux POST colores.php '{"nuevos":{"m:100990":3}}' >/dev/null; grep -c '"m:100990":3' "$T/out")" 1
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429
