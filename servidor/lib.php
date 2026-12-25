@@ -11,6 +11,11 @@ error_reporting(E_ALL);
 const IDLE_SECONDS = 1800;          // cierre de sesión tras 30 min sin uso
 const MAX_INTENTOS = 5;             // intentos fallidos antes de bloquear
 const BLOQUEO_MS = 5 * 60 * 1000;   // bloqueo de 5 minutos
+const VENTANA_MS = 15 * 60 * 1000;  // los intentos fallidos se cuentan dentro de 15 minutos
+const MAX_INTENTOS_IP = 20;         // fallidos desde una misma IP (en cualquier cuenta) antes de bloquear esa IP
+const BLOQUEO_IP_MS = 15 * 60 * 1000;
+const MAX_INTENTOS_CUENTA = 30;     // fallidos en una cuenta desde cualquier lugar (tope si la IP no es confiable)
+const BLOQUEO_CUENTA_MS = 15 * 60 * 1000;
 const MAX_FOTO_BYTES = 5 * 1024 * 1024;
 
 // ---------- Respuestas ----------
@@ -38,7 +43,19 @@ function json_in(): array {
     $raw = file_get_contents('php://input') ?: '';
     if (strlen($raw) > 30 * 1024 * 1024) fail('La solicitud es demasiado grande.', 413);
     $d = json_decode($raw, true);
-    return is_array($d) ? $d : [];
+    if (!is_array($d)) return [];
+    // Un número fuera de rango (p. ej. 1e400) llega como infinito y después no se puede guardar: se rechaza aquí.
+    $malo = false;
+    array_walk_recursive($d, function ($v) use (&$malo) { if (is_float($v) && !is_finite($v)) $malo = true; });
+    if ($malo) fail('Hay un número fuera de rango.', 400);
+    return $d;
+}
+// JSON para guardar: si algo no se puede convertir, se detiene (nunca se guarda un documento vacío).
+function json_guardar($v): string {
+    try { $j = json_encode($v, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR); }
+    catch (JsonException $e) { fail('No se pudo guardar: hay datos que no son válidos.', 400); }
+    if ($j === '' || $j === 'null') fail('No se pudo guardar: el documento quedó vacío.', 400);
+    return $j;
 }
 function method(): string { return $_SERVER['REQUEST_METHOD'] ?? 'GET'; }
 function now_ms(): int { return (int) round(microtime(true) * 1000); }
@@ -245,6 +262,9 @@ function doc_row_to_obj(array $r): array {
 }
 // El auxiliar cuenta a ciegas: el servidor no le envía cantidades del sistema, precios ni revisiones.
 function doc_for_user(array $d, array $u): array {
+    // De los números de envío, cada uno recibe solo el suyo.
+    $d['_envio'] = is_array($d['_envios'] ?? null) && is_array($d['_envios'][$u['id']] ?? null) ? array_values($d['_envios'][$u['id']]) : [];
+    unset($d['_envios']);
     if ($u['rol'] !== 'auxiliar') return doc_fix_maps($d);
     foreach ($d['items'] ?? [] as $k => $it) {
         $d['items'][$k]['cantidad'] = null;

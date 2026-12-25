@@ -6,22 +6,54 @@ require __DIR__ . '/_init.php';
 $u = require_login();
 $m = method();
 
+const ACCIONES_SERVIDOR = ['acceso denegado a documento', 'acceso denegado', 'cambio de contraseña fallido', 'cambió la contraseña de otro usuario',
+    'cambió los ajustes', 'cambió su contraseña', 'cierre de sesión', 'configuró la app y creó el administrador', 'creó usuario',
+    'descargó guía de despacho', 'editó usuario', 'eliminó documento', 'eliminó usuario', 'error al descargar guía de despacho',
+    'exportó la bitácora', 'inicio de sesión fallido', 'inicio de sesión', 'inicio de sesión bloqueado', 'intento de cambiar un documento aprobado',
+    'intento de crear inventario de otra sucursal', 'intento de crear pedido sin permiso', 'intento de eliminar documento sin permiso',
+    'sesión cerrada por inactividad', 'vio la bitácora'];
 if ($m === 'POST') {
     $in = json_in();
     $ev = array_slice(is_array($in['eventos'] ?? null) ? $in['eventos'] : [], 0, 200);
     $now = now_ms();
+    $tz = new DateTimeZone('America/Santiago');
+    $docs = []; $ok = 0; $rechazados = 0;
     foreach ($ev as $e) {
-        if (!is_array($e) || empty($e['accion'])) continue;
-        // La hora del equipo se acepta solo si es razonable (eventos encolados sin conexión, máx. 3 días).
-        $ts = (int) ($e['ts'] ?? $now);
-        if ($ts > $now + 60000 || $ts < $now - 3 * 86400000) $ts = $now;
-        audit_server((string) $e['accion'], [
-            'ts_ms' => $ts, 'doc_id' => $e['docId'] ?? null, 'doc' => $e['doc'] ?? null, 'sucursal' => $e['sucursal'] ?? null,
-            'producto' => $e['producto'] ?? null, 'sku' => $e['sku'] ?? null, 'detalle' => $e['detalle'] ?? null,
-            'duracion_seg' => $e['duracionSeg'] ?? null, 'resultado' => $e['resultado'] ?? 'ok',
+        if (!is_array($e) || !is_scalar($e['accion'] ?? null) || trim((string) $e['accion']) === '') continue;
+        // Sin caracteres invisibles ni de control, y solo letras latinas (una "Ѕ" cirílica podría imitar a una "S").
+        $accion = trim(preg_replace('/\s+/u', ' ', (string) $e['accion']));
+        if (!preg_match('/^[\p{Latin}\p{N}\p{Zs}\p{P}\p{S}]+$/u', $accion) || preg_match('/[\p{Cf}\p{Cc}\p{Mn}]/u', $accion)) { $rechazados++; continue; }
+        // Los hitos del servidor ("Servidor: …" y los que registra por su cuenta) no los puede escribir la tablet.
+        $norm = mb_strtolower($accion);
+        if (preg_match('/^[\W_]*servidor/u', $norm) || in_array($norm, ACCIONES_SERVIDOR, true)) { $rechazados++; continue; }
+        // El documento citado debe existir y ser visible para quien escribe; su nombre y sucursal salen de la base.
+        $docId = is_scalar($e['docId'] ?? null) ? (string) $e['docId'] : '';
+        $doc = null; $suc = $u['rol'] === 'admin' ? ($e['sucursal'] ?? null) : ($u['sucursal'] ?: null);
+        if ($docId !== '') {
+            if (!array_key_exists($docId, $docs)) { $r = load_doc_min($docId); $docs[$docId] = $r && can_see_doc($u, $r) ? $r : false; }
+            if (!$docs[$docId]) { $rechazados++; continue; }
+            $doc = $docs[$docId]; $suc = $doc['sucursal'];
+        }
+        // La hora es siempre la del servidor. Si el evento quedó en fila sin conexión, la hora del equipo va en el detalle.
+        $det = is_scalar($e['detalle'] ?? null) ? (string) $e['detalle'] : null;
+        $tsEq = is_numeric($e['ts'] ?? null) ? (int) $e['ts'] : 0;
+        if ($tsEq > 0 && abs($now - $tsEq) > 120000 && $tsEq > $now - 30 * 86400000 && $tsEq < $now + 86400000) {
+            $det = trim(($det ?? '') . ' (hora del equipo: ' . (new DateTime('@' . intdiv($tsEq, 1000)))->setTimezone($tz)->format('d-m-Y H:i') . ')');
+        }
+        audit_server($accion, [
+            'doc_id' => $doc ? $docId : null, 'doc' => $doc ? $doc['nombre'] : null, 'sucursal' => $suc,
+            'producto' => $e['producto'] ?? null, 'sku' => $e['sku'] ?? null, 'detalle' => $det,
+            'duracion_seg' => is_numeric($e['duracionSeg'] ?? null) ? $e['duracionSeg'] : null,
+            'resultado' => in_array($e['resultado'] ?? 'ok', ['ok', 'denegado', 'error'], true) ? ($e['resultado'] ?? 'ok') : 'ok',
         ]);
+        $ok++;
     }
-    out(['ok' => true, 'guardados' => count($ev)]);
+    out(['ok' => true, 'guardados' => $ok, 'rechazados' => $rechazados]);
+}
+function load_doc_min(string $id): ?array {
+    if (!preg_match('/^[A-Za-z0-9_\-]{1,40}$/', $id)) return null;
+    $r = q('SELECT id, nombre, sucursal FROM documentos WHERE id = ?', [$id])->fetch();
+    return $r ?: null;
 }
 
 if ($m === 'GET') {

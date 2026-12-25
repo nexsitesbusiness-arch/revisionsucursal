@@ -30,7 +30,7 @@ if (method() === 'PUT') {
     $rec = $in['ajustes']['recepcion'] ?? $antes['recepcion'];
     if (!is_string($rec) || !isset(RECEPCION[$rec])) fail('La recepción de pedidos debe ser "lista" o "ciega".');
     $a = ['pausaMin' => (int) $p, 'usoMapa' => $uso, 'recepcion' => $rec];
-    q('INSERT INTO configuracion (clave, valor, actualizado_por) VALUES ("ajustes", ?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor), actualizado_por = VALUES(actualizado_por)', [json_encode($a), $u['id']]);
+    q('INSERT INTO configuracion (clave, valor, actualizado_por) VALUES ("ajustes", ?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor), actualizado_por = VALUES(actualizado_por)', [json_guardar($a), $u['id']]);
     $cambios = [];
     if ($antes['pausaMin'] !== $a['pausaMin']) $cambios[] = "pausa desde {$antes['pausaMin']} → {$a['pausaMin']} min";
     if ($antes['usoMapa'] !== $a['usoMapa']) $cambios[] = 'mapa del rack: ' . USO_MAPA[$antes['usoMapa']] . ' → ' . USO_MAPA[$a['usoMapa']];

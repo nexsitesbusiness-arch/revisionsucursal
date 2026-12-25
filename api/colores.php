@@ -49,7 +49,7 @@ if (method() === 'POST') {
         if (!isset($maestro[$k])) { if ($fuera >= MAX_FUERA_MAESTRO) continue; $fuera++; }
         $m[$k] = $v; $agregados++;
     }
-    if ($agregados) q('UPDATE configuracion SET valor = ?, actualizado_por = ? WHERE clave = "colores"', [json_encode($m, JSON_UNESCAPED_UNICODE), $u['id']]);
+    if ($agregados) q('UPDATE configuracion SET valor = ?, actualizado_por = ? WHERE clave = "colores"', [json_guardar($m), $u['id']]);
     $pdo->commit();
     out(['ok' => true, 'colores' => (object) $m, 'agregados' => $agregados]);
 }

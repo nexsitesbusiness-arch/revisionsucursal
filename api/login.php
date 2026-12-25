@@ -1,5 +1,5 @@
 <?php
-// Inicio de sesión con bloqueo tras intentos fallidos. Mensaje igual exista o no el usuario.
+// Inicio de sesión con bloqueo temporal tras intentos fallidos. Mensaje igual exista o no el usuario.
 declare(strict_types=1);
 require __DIR__ . '/_init.php';
 if (method() !== 'POST') fail('Método no permitido.', 405);
@@ -8,22 +8,58 @@ $usuario = mb_strtolower(trim((string) ($in['usuario'] ?? '')));
 $clave = (string) ($in['clave'] ?? '');
 if ($usuario === '' || $clave === '') fail('Ingresa usuario y contraseña.');
 $usuario = mb_substr($usuario, 0, 64);
-$lk = q('SELECT intentos, bloqueado_hasta FROM intentos_login WHERE usuario = ?', [$usuario])->fetch() ?: ['intentos' => 0, 'bloqueado_hasta' => 0];
-if ((int) $lk['bloqueado_hasta'] > now_ms()) {
-    audit_server('Inicio de sesión bloqueado', ['usuario' => $usuario, 'resultado' => 'denegado', 'detalle' => 'demasiados intentos fallidos']);
-    fail('Demasiados intentos fallidos. Espera ' . (int) ceil(((int) $lk['bloqueado_hasta'] - now_ms()) / 60000) . ' min y vuelve a intentar.', 429);
-}
+// Bloqueo temporal por usuario + equipo (IP) y por IP. Así, quien no conoce la clave no puede dejar sin acceso
+// a otra persona desde otro lugar, y tampoco probar claves en muchas cuentas. Las claves se guardan como hash
+// (no queda en la base lo que alguien escribió en "usuario"). En intentos_login, bloqueado_hasta > 0 es un bloqueo
+// vigente hasta esa hora; un valor negativo es el fin de la ventana en que se cuentan los intentos (-ms).
+$ip = client_ip();
+$now = now_ms();
+// Se busca primero el usuario: los contadores usan su id, así "ádmin" o "ADMIN" (la base no distingue tildes ni
+// mayúsculas) cuentan como la misma cuenta y no sirven para esquivar el tope.
 $u = q('SELECT id, usuario, nombre, rol, sucursal, clave_hash FROM usuarios WHERE usuario = ? AND activo = 1', [$usuario])->fetch();
+$cuenta = $u ? 'id:' . $u['id'] : 'txt:' . $usuario;
+// En IPv6 cada equipo tiene muchas direcciones: se cuenta por red (/64).
+$red = str_contains($ip, ':') && ($bin = @inet_pton($ip)) !== false ? bin2hex(substr($bin, 0, 8)) . '::/64' : $ip;
+$kU = 'u:' . substr(hash('sha256', $cuenta . '|' . $red), 0, 40);
+$kI = 'ip:' . substr(hash('sha256', $red), 0, 40);
+$kC = 'c:' . substr(hash('sha256', $cuenta), 0, 40);
+// La IP sirve para bloquear solo si es la del cliente: si es interna (balanceador de Cloud Run 169.254.x, balanceadores
+// de Google 35.191.x / 130.211.0-3.x, o una red privada), la comparten todos y bloquearla dejaría a todos sin acceso.
+$ipUtil = $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE) !== false
+    && !preg_match('/^(169\.254\.|35\.191\.|130\.211\.[0-3]\.)/', $ip);
+if (random_int(1, 50) === 1) q('DELETE FROM intentos_login WHERE (bloqueado_hasta > 0 AND bloqueado_hasta < ?) OR (bloqueado_hasta < 0 AND -bloqueado_hasta < ?) OR (usuario NOT LIKE "u:%" AND usuario NOT LIKE "ip:%" AND usuario NOT LIKE "c:%")', [$now, $now]);
+$hastaDe = function (string $k) use ($now): int {
+    $b = (int) (q('SELECT bloqueado_hasta FROM intentos_login WHERE usuario = ?', [$k])->fetchColumn() ?: 0);
+    return $b > $now ? $b : 0;
+};
+$hasta = max($hastaDe($kU), $ipUtil ? $hastaDe($kI) : 0, $hastaDe($kC));
+if ($hasta > $now) {
+    audit_server('Inicio de sesión bloqueado', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado', 'detalle' => 'demasiados intentos fallidos']);
+    fail('Demasiados intentos fallidos. Espera ' . (int) ceil(($hasta - $now) / 60000) . ' min y vuelve a intentar.', 429);
+}
 // Se verifica igual aunque el usuario no exista, para no revelar cuáles existen por el tiempo de respuesta.
 $ok = password_verify($clave, $u['clave_hash'] ?? '$2y$10$jYDFi/XL3rNALvRzoQpCZO7qJ3PXvfx8I6Q629dYC71/4isL0Wl6.');
 if (!$u || !$ok) {
-    $n = (int) $lk['intentos'] + 1;
-    $hasta = $n >= MAX_INTENTOS ? now_ms() + BLOQUEO_MS : 0;
-    q('INSERT INTO intentos_login (usuario, intentos, bloqueado_hasta) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE intentos = VALUES(intentos), bloqueado_hasta = VALUES(bloqueado_hasta)', [$usuario, $n >= MAX_INTENTOS ? 0 : $n, $hasta]);
-    audit_server('Inicio de sesión fallido', ['usuario' => $usuario, 'resultado' => 'denegado', 'detalle' => "intento $n" . ($hasta ? ' · bloqueado 5 min' : '')]);
-    fail($hasta ? 'Demasiados intentos fallidos. Espera 5 min y vuelve a intentar.' : 'Usuario o contraseña incorrectos.', 401);
+    // Suma en la base, de una vez (sin leer y luego escribir: muchas peticiones a la vez no se pisan).
+    // La ventana corre desde el primer fallo; al llegar al máximo se bloquea.
+    $sumar = function (string $k, int $max, int $bloqueo, int $ventana) use ($now): array {
+        q('INSERT INTO intentos_login (usuario, intentos, bloqueado_hasta) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE
+             intentos = IF(bloqueado_hasta > ?, intentos, IF(bloqueado_hasta < 0 AND -bloqueado_hasta > ?, intentos + 1, 1)),
+             bloqueado_hasta = IF(bloqueado_hasta > ?, bloqueado_hasta, IF(bloqueado_hasta < 0 AND -bloqueado_hasta > ?, bloqueado_hasta, ?))',
+            [$k, -($now + $ventana), $now, $now, $now, $now, -($now + $ventana)]);
+        $n = (int) q('SELECT intentos FROM intentos_login WHERE usuario = ?', [$k])->fetchColumn();
+        $bloq = $n >= $max && q('UPDATE intentos_login SET intentos = 0, bloqueado_hasta = ? WHERE usuario = ? AND bloqueado_hasta <= 0', [$now + $bloqueo, $k])->rowCount() > 0;
+        return [$n, $bloq];
+    };
+    [$n, $bU] = $sumar($kU, MAX_INTENTOS, BLOQUEO_MS, VENTANA_MS);
+    $bI = $ipUtil && $sumar($kI, MAX_INTENTOS_IP, BLOQUEO_IP_MS, VENTANA_MS)[1];
+    $bC = $sumar($kC, MAX_INTENTOS_CUENTA, BLOQUEO_CUENTA_MS, VENTANA_MS)[1];
+    // En la bitácora va el usuario solo si existe (lo escrito al azar no se guarda para siempre).
+    audit_server('Inicio de sesión fallido', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado',
+        'detalle' => "intento $n" . ($bU ? ' · bloqueado 5 min en este equipo' : '') . ($bI ? ' · equipo bloqueado 15 min por intentos en varias cuentas' : '') . ($bC ? ' · cuenta bloqueada 15 min por intentos desde varios lugares' : '')]);
+    fail($bU || $bI || $bC ? 'Demasiados intentos fallidos. Espera unos minutos y vuelve a intentar.' : 'Usuario o contraseña incorrectos.', 401);
 }
-q('DELETE FROM intentos_login WHERE usuario = ?', [$usuario]);
+q('DELETE FROM intentos_login WHERE usuario IN (?, ?)', [$kU, $kC]);
 if (password_needs_rehash($u['clave_hash'], PASSWORD_DEFAULT)) q('UPDATE usuarios SET clave_hash = ? WHERE id = ?', [password_hash($clave, PASSWORD_DEFAULT), $u['id']]);
 session_regenerate_id(true);
 $_SESSION['uid'] = $u['id'];

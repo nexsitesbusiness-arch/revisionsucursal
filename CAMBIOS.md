@@ -2,6 +2,45 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 25-12-2026 · Fase 0 de la auditoría: 2 fallas altas y 4 medias
+
+La auditoría general encontró 89 puntos (ninguno crítico). Esta entrega corrige los 2 altos y 4 medios que más riesgo tenían, cada uno con su prueba. Todas las pruebas nuevas fallan con la versión anterior y pasan con esta.
+
+1. **Documento vaciado por un número imposible (alto):** si llegaba un número fuera de rango (por ejemplo `1e400`), el servidor guardaba el documento vacío y respondía "ok". Ahora el servidor rechaza esos números al recibirlos (`json_in()`). Además, todo lo que se guarda pasa por `json_guardar()`, que se detiene si algo no se puede guardar. Nunca más queda un documento vacío.
+2. **Documento aprobado modificable (alto):** el administrador podía cambiar productos, cantidades del sistema o sucursal de un documento ya aprobado, sin dejar rastro y con campos inventados.
+   - Ahora un documento aprobado es de solo lectura: para corregirlo hay que reabrirlo, así la QF revisa de nuevo. El intento queda en la bitácora.
+   - La comparación es exacta: un código con o sin 0 inicial cuenta como cambio.
+   - Mientras no está aprobado, el admin puede corregirlo, pero cada producto pasa por la misma limpieza que al crear (`limpiar_items()`, solo los campos conocidos).
+   - El servidor registra "Servidor: documento editado" con lo que cambió: productos agregados, quitados y cantidades del sistema distintas.
+3. **Conteo perdido si el servidor fallaba (medio):** con un error 500 o 503 la tablet borraba lo registrado. Ahora lo trata igual que la falta de señal: lo guarda en el equipo y reintenta.
+   - Cada envío lleva un número. El servidor recuerda los últimos 20 de cada persona (`_envios`) y cada una recibe solo los suyos.
+   - Si la respuesta se pierde (recarga, corte o un 503 después de guardar), la tablet sabe que el envío ya llegó. Esto vale al volver a entrar y en un choque con otra tablet (409). Así no suma dos veces.
+   - Este caso lo encontraron la prueba nueva y la revisión independiente.
+4. **Tablet compartida (medio):** lo pendiente de una persona se perdía si otra entraba y guardaba en la misma tablet. Ahora cada persona tiene su espacio en `revision-pendientes`, y lo de cada una se recupera cuando vuelve a entrar. El formato anterior se sigue leyendo.
+5. **Bitácora escrita por la tablet (medio):**
+   - El servidor rechaza los eventos que imitan sus hitos: los "Servidor: …" y los que registra por su cuenta, como "Eliminó documento". Tampoco se pueden disfrazar con letras parecidas (cirílicas) ni caracteres invisibles.
+   - También rechaza los eventos que citan un documento que esa persona no puede ver.
+   - La hora es siempre la del servidor; si el evento quedó en fila sin conexión, la hora del equipo va en el detalle.
+   - El nombre y la sucursal del documento salen de la base, no de la tablet.
+6. **Bloqueo de inicio de sesión (medio):**
+   - Antes, cualquiera podía dejar al administrador sin acceso con 5 claves malas. Ahora el bloqueo de 5 minutos es por usuario **y equipo (IP)**, así que no afecta a quien entra desde otro lugar.
+   - Además, 20 intentos fallidos desde una misma IP, en cualquier cuenta, bloquean esa IP 15 minutos. Los intentos se cuentan dentro de 15 minutos y después vencen.
+   - En la tabla se guarda un resumen (hash), no lo que se escribió como usuario. En la bitácora, un usuario que no existe queda como "(usuario desconocido)".
+   - Los contadores usan la cuenta real. La base no distingue tildes ni mayúsculas, así que "ádmin" o "ADMIN" cuentan como "admin" y no sirven para esquivar el tope.
+   - Se suman en la base de una vez, sin carreras: muchas peticiones a la vez se cuentan todas. La ventana corre desde el primer fallo.
+   - En IPv6 se cuenta por red /64.
+   - Si la IP es interna (balanceadores de Google o red privada), no se bloquea por IP, porque la comparten todos.
+   - Los intentos durante un bloqueo vuelven a quedar en la bitácora ("Inicio de sesión bloqueado").
+   - Tope por cuenta, sin importar desde dónde: 30 fallidos en 15 minutos bloquean esa cuenta 15 minutos. Es el respaldo si la IP no fuera confiable. Alguien con muchos equipos todavía podría bloquear una cuenta, pero necesita 30 intentos (antes 5): riesgo menor que queda anotado.
+   - **IP no falsificable:** Apache tomaba como IP lo que el navegador escribía en `X-Forwarded-For` (probado: aceptaba una IP inventada). Ahora solo confía en el balanceador de Cloud Run (`RemoteIPInternalProxy 169.254.0.0/16` en `apache.conf`). Al publicar, revisar la IP en la bitácora (ver DEPLOY.md).
+   - No requiere cambiar la base: se usa la misma tabla `intentos_login`, y las filas antiguas se limpian solas.
+- **Texto con HTML:** el aviso "Deshecho: …" y un enlace `#p=` armado a mano (modo sin servidor) ahora muestran el nombre como texto. El id del enlace se valida.
+- **Pruebas:**
+  - `smoke_api.sh`: **155 de 155** (28 nuevas).
+  - `navegador_fase0.js` (nueva): 10 de 10. Prueba error 503 y recarga, guardado sin respuesta seguido de choque 409, tablet compartida con sesión vencida, "Deshecho" con HTML y enlace `#p=` con HTML.
+  - Revisión independiente del cambio: encontró 8 puntos (2 altos: doble suma tras un 409 y tope evadible con tildes) y quedaron corregidos con prueba.
+  - Regresión completa sin fallas (ver más abajo).
+
 ## 21-12-2026 · Revisión general: 7 correcciones
 
 Cuatro revisiones en paralelo (servidor, sin servidor y demo publicada, seguridad, uso real) encontraron estos problemas. Todos quedan corregidos y cada uno con su prueba.

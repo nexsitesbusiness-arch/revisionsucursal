@@ -112,7 +112,7 @@
     const opt = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
     if (method !== 'GET') opt.headers['X-CSRF-Token'] = csrf;
     if (raw) opt.body = raw;
-    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body, (k, v) => (k === '_hay' || k === '_base' || k === '_rev' ? undefined : v)); }
+    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body, (k, v) => (k === '_hay' || k === '_base' || k === '_rev' || k === '_enviado' || k === '_envio' ? undefined : v)); }
     let res;
     try { res = await fetch('api/' + path, opt); }
     catch (e) { throw Object.assign(new Error('No hay conexión con el servidor. Revisa la señal e intenta de nuevo.'), { offline: true }); }
@@ -143,6 +143,15 @@
   const SRV_FIELDS = ['_version', 'finishedAt', 'contadoPor', 'cerradoPor', 'verifiedAt', 'verifiedBy', 'reopened', 'revisionIni', 'obsCierre', 'creado', 'creadoPor'];
   const snapshot = (o) => JSON.parse(JSON.stringify({ counts: o.counts || {}, extras: o.extras || [] }));
   function setBase(o) { o._base = snapshot(o); }
+  // El servidor devuelve los últimos números de envío de esta persona que guardó (de cualquier tablet).
+  // Envíos sin respuesta (o._enviado): si alguno sí quedó guardado, la base pasa a ser lo que se envió en el último
+  // de ellos; así mergeLocal solo agrega lo registrado después y nada se suma dos veces.
+  function usarEnviado(o, srv) {
+    const lista = Array.isArray(o._enviado) ? o._enviado : o._enviado ? [o._enviado] : [];
+    const llego = Array.isArray(srv._envio) ? lista.filter((x) => srv._envio.includes(x.id)).pop() : null;
+    if (llego) o._base = llego.snap;
+    delete o._enviado;
+  }
   function scheduleSync(o, delay = 500) {
     pendingSync.add(o.id);
     o._rev = (o._rev || 0) + 1;
@@ -195,13 +204,18 @@
     const sentRev = o._rev || 0;
     const sent = snapshot(o);
     try {
-      const r = await api('documentos.php?id=' + encodeURIComponent(id), { method: 'PUT', body: { version: o._version, documento: o } });
+      // Cada envío lleva un número; la copia del equipo lo recuerda junto con lo enviado (ver restorePending).
+      const envio = uid() + uid();
+      o._enviado = [...(o._enviado || []), { id: envio, snap: sent }].slice(-10);
+      keepPending();
+      const r = await api('documentos.php?id=' + encodeURIComponent(id), { method: 'PUT', body: { version: o._version, documento: o, envio } });
       const d = r.documento;
       // El servidor manda en estos campos (quién finalizó, aprobó, cuándo, etc.).
       SRV_FIELDS.forEach((k) => { if (k in d) o[k] = d[k]; else delete o[k]; });
       // Al reabrir, el servidor borra las revisiones: la tablet las borra igual.
       if (!d.review || !Object.keys(d.review).length) { if (o.review && Object.keys(o.review).length && !o.finishedAt) { o.review = {}; o.recount = {}; } }
       o._base = sent;
+      delete o._enviado;
       if ((o._rev || 0) === sentRev) { pendingSync.delete(id); keepPending(); }
       else scheduleSync(o, 300); // hubo cambios mientras se guardaba
       return true;
@@ -218,6 +232,8 @@
           return false;
         }
         // Otro equipo guardó antes: se une lo de ambos y se vuelve a guardar.
+        // Si nuestro envío anterior sí quedó guardado (la respuesta se perdió), se parte desde lo enviado.
+        usarEnviado(o, srv);
         const merged = mergeLocal(srv, o);
         replaceDoc(merged);
         const n = getOrder(id);
@@ -226,6 +242,11 @@
         return true;
       } else if (e.offline) {
         setSyncState('Sin conexión: los cambios quedan guardados en este equipo y se enviarán al volver la señal.');
+        syncTimers.set(id, setTimeout(() => syncDoc(id), 15000));
+      } else if (!e.status || e.status >= 500) {
+        // Falla del servidor (500/503, sobrecarga, reinicio): igual que sin señal, lo registrado se conserva y se reintenta.
+        keepPending();
+        setSyncState('El servidor no respondió bien: los cambios quedan guardados en este equipo y se reintentará en un momento.');
         syncTimers.set(id, setTimeout(() => syncDoc(id), 15000));
       } else if (e.status !== 401) {
         pendingSync.delete(id);
@@ -243,29 +264,52 @@
     return syncDoc(current.id);
   }
   // Lo pendiente de guardar se copia en el equipo: sobrevive a una recarga, a la sesión vencida o a la falta de señal.
+  // Cada persona tiene su propio espacio (por usuario y documento): si otra entra en la misma tablet, no borra lo del anterior.
+  let pendUid = null; // dueño de lo que hay en pendingSync
+  const pendRetenidos = new Map(); // pendientes que no se pudieron recuperar todavía (se conservan tal cual)
+  function leerPendientes() {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem(PEND_KEY)); } catch (e) { /* nada */ }
+    if (!p || typeof p !== 'object') return {};
+    if (p.uid && Array.isArray(p.docs)) return { [p.uid]: Object.fromEntries(p.docs.filter((d) => d && d.id).map((d) => [d.id, d])) }; // formato anterior
+    return p.porUsuario && typeof p.porUsuario === 'object' ? p.porUsuario : {};
+  }
   function keepPending() {
     if (!SERVER) return;
+    const uid = pendUid || (me && me.id);
+    if (!uid) return;
     try {
-      const docs = [...pendingSync].map(getOrder).filter(Boolean);
-      if (docs.length && me) localStorage.setItem(PEND_KEY, JSON.stringify({ uid: me.id, docs }, (k, v) => (k === '_hay' ? undefined : v)));
-      else if (!docs.length) localStorage.removeItem(PEND_KEY);
+      const todos = leerPendientes();
+      const docs = Object.fromEntries([...pendRetenidos.values(), ...[...pendingSync].map(getOrder).filter(Boolean)].map((d) => [d.id, d]));
+      if (Object.keys(docs).length) todos[uid] = docs; else delete todos[uid];
+      if (Object.keys(todos).length) localStorage.setItem(PEND_KEY, JSON.stringify({ porUsuario: todos }, (k, v) => (k === '_hay' ? undefined : v)));
+      else localStorage.removeItem(PEND_KEY);
     } catch (e) { /* sin almacenamiento */ }
+  }
+  // Al entrar otra persona, lo pendiente del anterior ya quedó en su espacio: aquí se empieza de cero.
+  function cambiarDuenoPendientes(uid) {
+    if (pendUid && pendUid !== uid) { syncTimers.forEach((t) => clearTimeout(t)); syncTimers.clear(); pendingSync.clear(); pendRetenidos.clear(); }
+    pendUid = uid;
   }
   // Al volver a entrar (el mismo usuario), se recuperan y se guardan los cambios pendientes.
   async function restorePending() {
-    let p = null;
-    try { p = JSON.parse(localStorage.getItem(PEND_KEY)); } catch (e) { /* nada */ }
-    if (!p || !Array.isArray(p.docs) || !p.docs.length) return;
-    if (!me || p.uid !== me.id) return; // son de otra persona: se esperan a que ella entre
-    for (const mine of p.docs) {
+    const mios = me ? leerPendientes()[me.id] : null;
+    if (!mios || !Object.keys(mios).length) return;
+    for (const mine of Object.values(mios)) {
       try {
         const srv = (await api('documentos.php?id=' + encodeURIComponent(mine.id))).documento;
         const i = db.orders.findIndex((x) => x.id === mine.id);
+        // Si el último envío sí llegó (la tablet se recargó antes de la respuesta), se parte desde lo enviado: no se suma dos veces.
+        usarEnviado(mine, srv);
         const merged = mergeLocal(srv, mine);
         if (i >= 0) db.orders[i] = merged; else db.orders.unshift(merged);
+        pendRetenidos.delete(mine.id);
         pendingSync.add(merged.id);
         await syncDoc(merged.id);
-      } catch (e) { /* se reintenta en la próxima entrada */ }
+      } catch (e) {
+        // Si no se pudo, se conserva tal cual para la próxima vez (salvo que el documento ya no exista o no sea visible).
+        if (e.status === 404 || e.status === 403) pendRetenidos.delete(mine.id); else pendRetenidos.set(mine.id, mine);
+      }
     }
     keepPending();
   }
@@ -582,7 +626,7 @@
         // A ciegas, el auxiliar no ve cuántos productos trae la guía.
         const oculto = !isStaff() && ciegoDoc(o);
         const pct = o.finishedAt ? 100 : oculto ? 0 : (nItems(o) ? Math.round((x.counted / nItems(o)) * 100) : 0);
-        return `<tr class="click" data-id="${o.id}">
+        return `<tr class="click" data-id="${esc(o.id)}">
           <td><b>${esc(o.nombre || T(o).Doc)}</b><div class="sub"><span class="pill type">${T(o).Doc}</span> ${oculto ? 'recepción a ciegas' : nItems(o).toLocaleString('es-CL') + ' productos'}${o.contadoPor ? ' · contó ' + esc(o.contadoPor) : ''}</div></td>
           <td class="c-branch">${esc(o.sucursal || '—')}</td>
           <td class="c-progress"><span class="sub">${o.finishedAt ? 'Cerrado' : oculto ? (x.counted ? 'en curso' : 'sin empezar') : `${x.counted.toLocaleString('es-CL')} de ${nItems(o).toLocaleString('es-CL')}`}</span><div class="mini-bar"><span style="width:${pct}%"></span></div></td>
@@ -952,7 +996,7 @@
     const total = draft.reduce((s, i) => s + i.cantidad * i.precio, 0);
     const units = draft.reduce((s, i) => s + i.cantidad, 0);
     const toCheck = draft.filter((i) => i.revisar).length;
-    const inp = (i, f, cls = '', mode = 'text') => `<input class="cell-in ${cls}" data-id="${i.id}" data-f="${f}" inputmode="${mode}" value="${esc(f === 'precio' ? (i.precio ? fmtMoney(i.precio) : '') : i[f])}" aria-label="${f}">`;
+    const inp = (i, f, cls = '', mode = 'text') => `<input class="cell-in ${cls}" data-id="${esc(i.id)}" data-f="${f}" inputmode="${mode}" value="${esc(f === 'precio' ? (i.precio ? fmtMoney(i.precio) : '') : i[f])}" aria-label="${f}">`;
     el.innerHTML = `
       <div class="row-between"><p><b>${draft.length}</b> productos · <b>${units}</b> unidades · Total $ ${fmtMoney(total)}</p>
         ${toCheck ? `<span class="pill warn">${toCheck} por revisar</span>` : ''}</div>
@@ -1057,6 +1101,10 @@
   function importPayload(str) {
     const d = JSON.parse(LZString.decompressFromEncodedURIComponent(str));
     if (!d || d.v !== 1 || !Array.isArray(d.i)) throw new Error('inválido');
+    // El enlace lo puede armar cualquiera: el id solo con letras, números, - y _ (si no, uno nuevo) y los textos como texto.
+    d.id = /^[A-Za-z0-9_-]{1,40}$/.test(String(d.id)) ? String(d.id) : uid();
+    ['n', 's', 'f', 't'].forEach((k) => { if (d[k] != null) d[k] = String(d[k]).slice(0, 200); });
+    if (!['pedido', 'inventario'].includes(d.t)) d.t = 'pedido';
     const existing = getOrder(d.id);
     if (existing) { openOrder(existing.id); return; }
     const o = newOrder({ id: d.id, nombre: d.n, sucursal: d.s, creado: d.c, origen: 'recibido', tipo: d.t || 'pedido', fechaSistema: d.f || '',
@@ -1491,7 +1539,7 @@
       // El auxiliar cuenta a ciegas: nunca ve costos.
       i.precio && isStaff() && !ciego ? `<span class="opt">$ ${fmtMoney(i.precio)}</span>` : '',
     ].filter(Boolean).join('<span class="dot"> · </span>');
-    return `<li class="item ${n ? 'done' : ''}${col ? ' con-color' : ''}" data-id="${i.id}"${col ? ` style="--grp:${col.c}"` : ''}>
+    return `<li class="item ${n ? 'done' : ''}${col ? ' con-color' : ''}" data-id="${esc(i.id)}"${col ? ` style="--grp:${col.c}"` : ''}>
       <span class="st">${ic('check')}</span>
       <div class="info"><div class="name">${col ? `<span class="grp-chip" style="background:${col.c};color:${col.t}">${col.n}</span> ` : ''}${esc(i.producto)}</div><div class="meta">${meta}</div></div>
       ${evButton(current, i.id, 'data-act')}
@@ -1632,7 +1680,7 @@
     }
     if (!nombre) return flash('No se pudo deshacer: ese registro ya no existe', 'info');
     audit('Deshizo el último registro', { producto: nombre });
-    flash('Deshecho: ' + nombre, 'info');
+    flash('Deshecho: ' + esc(nombre), 'info');
     save();
   };
 
@@ -3150,6 +3198,7 @@
   async function afterLogin(u, restored = false) {
     lastActivity = Date.now();
     try { localStorage.setItem(ACT_KEY, String(lastActivity)); } catch (e) { /* sin almacenamiento */ }
+    cambiarDuenoPendientes(u.id);
     setSession(u);
     audit(restored ? 'Retomó sesión abierta' : 'Inicio de sesión');
     if (SERVER) {

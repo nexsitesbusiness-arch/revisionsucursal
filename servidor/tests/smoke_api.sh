@@ -139,6 +139,8 @@ call qf PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"evid
 check "Tras aprobar no se pueden cambiar las evidencias" "$(call qf GET 'documentos.php?id=docaud003' >/dev/null; grep -c 'cambiada' "$T/out")" 0
 check "Admin reabre un documento aprobado" "$(call admin PUT 'documentos.php?id=docaud003' "{\"version\":$v,\"documento\":{\"finishedAt\":null}}")" 200
 check "Al reabrir se borran aprobación, cierre y revisiones" "$(grep -c 'verifiedAt\|obsCierre\|revisionIni' "$T/out")$(grep -c '"review":{}' "$T/out")" 01
+call aux POST bitacora.php "$(printf '{"eventos":[{"accion":"\\u0405ervidor: documento aprobado"},{"accion":"Ser\\u00advidor: conteo cerrado"},{"accion":"Servidor_x"},{"accion":"Eliminó documento"},{"accion":"Contó 3 · CEFALMIN (lote 12/A)"}]}')" >/dev/null
+check "Tampoco con letras parecidas, caracteres invisibles ni acciones propias del servidor" "$(grep -o '"guardados":[0-9]*,"rechazados":[0-9]*' "$T/out")" '"guardados":1,"rechazados":4'
 call ana POST bitacora.php '{"eventos":[{"accion":"Evento de otra sucursal","detalle":"ana"}]}' >/dev/null
 check "La QF no ve la actividad de otras sucursales" "$(call qf GET 'bitacora.php?limite=500' >/dev/null; grep -c 'Evento de otra sucursal' "$T/out")" 0
 check "El admin sí la ve" "$(call admin GET 'bitacora.php?limite=500' >/dev/null; grep -c 'Evento de otra sucursal' "$T/out")" 1
@@ -185,6 +187,63 @@ for i in 1 2 3; do
 done
 check "No se guardan más de 5.000 productos fuera del maestro" "$(grep -o '"[cn]:[^"]*"\|"m:[0-9]*"' "$T/out" | grep -vc '"m:100990"')" 5000
 check "Los del maestro sí se guardan aunque se llegue al tope" "$(call aux POST colores.php '{"nuevos":{"m:100990":3}}' >/dev/null; grep -c '"m:100990":3' "$T/out")" 1
+echo "Fase 0 de la auditoría:"
+DOCINF='{"documento":{"id":"docinf001","tipo":"inventario","nombre":"Infinito","sucursal":"CL0099 CENTRO","items":[{"id":"x1","producto":"X","cantidad":1e400}]}}'
+check "Un número fuera de rango (1e400) se rechaza al crear" "$(call qf POST documentos.php "$DOCINF")" 400
+call admin GET 'documentos.php?id=docaud005' >/dev/null; v=$(ver)
+check "Un número fuera de rango se rechaza al guardar" "$(call admin PUT 'documentos.php?id=docaud005' "{\"version\":$v,\"documento\":{\"items\":[{\"id\":\"s1\",\"producto\":\"S1\",\"cantidad\":1e400}]}}")" 400
+check "…y el documento sigue intacto" "$(call admin GET 'documentos.php?id=docaud005' >/dev/null; grep -c '"producto":"S2"' "$T/out")" 1
+call admin GET 'documentos.php?id=doc000001' >/dev/null; v=$(ver)
+check "El documento aprobado sigue aprobado antes de la prueba" "$(grep -c '"verifiedAt":[0-9]' "$T/out")" 1
+check "El admin no puede cambiar cantidades de un documento aprobado" "$(call admin PUT 'documentos.php?id=doc000001' "{\"version\":$v,\"documento\":{\"items\":[{\"id\":\"i1\",\"sku\":\"100990\",\"codigo\":\"7800038041210\",\"producto\":\"CEFALMIN COMPRIMIDOS X20\",\"cantidad\":99,\"precio\":1000}]}}")" 409
+call admin GET 'documentos.php?id=doc000001' >/dev/null; v=$(ver)
+check "Ni moverlo de sucursal" "$(call admin PUT 'documentos.php?id=doc000001' "{\"version\":$v,\"documento\":{\"sucursal\":\"CL0098 PONIENTE\"}}")" 409
+check "…la cantidad del sistema no cambió" "$(call admin GET 'documentos.php?id=doc000001' >/dev/null; grep -c '"cantidad":59' "$T/out")" 1
+check "Guardar sin cambios un documento aprobado sigue funcionando" "$(call admin GET 'documentos.php?id=doc000001' >/dev/null; v=$(ver); call admin PUT 'documentos.php?id=doc000001' "{\"version\":$v,\"documento\":{\"nombre\":\"Inventario CL0099\",\"items\":[{\"id\":\"i1\",\"sku\":\"100990\",\"codigo\":\"7800038041210\",\"producto\":\"CEFALMIN COMPRIMIDOS X20\",\"cantidad\":59,\"precio\":1000,\"vencimiento\":\"2027-01-31\"},{\"id\":\"i2\",\"sku\":\"100871\",\"codigo\":\"7801234500037\",\"producto\":\"ATORVASTATINA 20 MG\",\"cantidad\":17,\"precio\":2000}]}}")" 200
+DOC6='{"documento":{"id":"docedit01","tipo":"pedido","nombre":"Editable","sucursal":"CL0099 CENTRO","items":[{"id":"p1","producto":"P1","cantidad":5,"precio":100},{"id":"p2","producto":"P2","cantidad":2,"precio":100}]}}'
+call admin POST documentos.php "$DOC6" >/dev/null; v=$(ver)
+check "El admin sí corrige un documento sin aprobar" "$(call admin PUT 'documentos.php?id=docedit01' "{\"version\":$v,\"documento\":{\"items\":[{\"id\":\"p1\",\"producto\":\"P1\",\"cantidad\":7,\"precio\":100,\"costoOculto\":5},{\"id\":\"p3\",\"producto\":\"P3\",\"cantidad\":1,\"precio\":100}]}}")" 200
+check "…solo con los campos conocidos de cada producto" "$(grep -c 'costoOculto' "$T/out")" 0
+call admin GET 'bitacora.php?limite=500' >/dev/null
+check "El cambio queda en la bitácora del servidor (agregados, quitados y cantidades)" "$(grep -c 'Servidor: documento editado[^}]*productos: 2 → 2 · 1 agregados · 1 quitados · 1 con cantidad del sistema distinta' "$T/out")" 1
+check "El intento sobre el aprobado también queda" "$(grep -o 'Intento de cambiar un documento aprobado' "$T/out" | wc -l | tr -d ' ')" 2
+call aux POST bitacora.php '{"eventos":[{"accion":"Servidor: documento aprobado","docId":"doc000001"},{"accion":" servidor : conteo cerrado"}]}' >/dev/null
+check "La tablet no puede escribir eventos con nombre de hito del servidor" "$(grep -o '"rechazados":[0-9]*' "$T/out")" '"rechazados":2'
+call ana POST bitacora.php '{"eventos":[{"accion":"Evento sobre documento ajeno","docId":"doc000001"}]}' >/dev/null
+check "Ni sobre documentos de otra sucursal" "$(grep -o '"rechazados":[0-9]*' "$T/out")" '"rechazados":1'
+hace2d=$(( $(date +%s) * 1000 - 2 * 86400000 ))
+call aux POST bitacora.php "{\"eventos\":[{\"accion\":\"Evento con hora atrasada\",\"docId\":\"doc000001\",\"ts\":$hace2d}]}" >/dev/null
+call admin GET 'bitacora.php?limite=500' >/dev/null
+check "La hora la pone el servidor; la del equipo queda en el detalle" "$(grep -o '"ts_ms":[0-9]*[^}]*Evento con hora atrasada[^}]*hora del equipo' "$T/out" | grep -o '"ts_ms":[0-9]*' | cut -d: -f2 | awk -v n=$(( $(date +%s) * 1000 )) '{ print ($1 > n - 600000) ? "si" : "no" }')" si
+check "El nombre y la sucursal del documento salen de la base" "$(grep -o 'Evento con hora atrasada[^}]*' "$T/out" | grep -c 'Inventario CL0099')" 1
+call aux GET 'documentos.php?id=docedit01' >/dev/null; v=$(ver)
+call aux PUT 'documentos.php?id=docedit01' "{\"version\":$v,\"envio\":\"envioPrueba12345\",\"documento\":{\"counts\":{\"p1\":1}}}" >/dev/null
+v=$(ver); call aux PUT 'documentos.php?id=docedit01' "{\"version\":$v,\"envio\":\"envioPrueba67890\",\"documento\":{\"counts\":{\"p1\":2}}}" >/dev/null
+check "Los últimos números de envío vuelven a quien los mandó" "$(call aux GET 'documentos.php?id=docedit01' >/dev/null; grep -o '"_envio":\[[^]]*\]' "$T/out")" '"_envio":["envioPrueba12345","envioPrueba67890"]'
+call admin GET 'documentos.php?id=docedit01' >/dev/null; v=$(ver)
+call admin PUT 'documentos.php?id=docedit01' "{\"version\":$v,\"documento\":{\"items\":[{\"id\":\"p1\",\"producto\":\"P1\",\"codigo\":\"7801234567890\",\"cantidad\":7,\"precio\":100},{\"id\":\"p3\",\"producto\":\"P3\",\"cantidad\":1,\"precio\":100}]}}" >/dev/null; v=$(ver)
+check "Corregir un código agregando el 0 inicial sí se guarda (comparación exacta)" "$(call admin PUT 'documentos.php?id=docedit01' "{\"version\":$v,\"documento\":{\"items\":[{\"id\":\"p1\",\"producto\":\"P1\",\"codigo\":\"07801234567890\",\"cantidad\":7,\"precio\":100},{\"id\":\"p3\",\"producto\":\"P3\",\"cantidad\":1,\"precio\":100}]}}" >/dev/null; grep -c '"codigo":"07801234567890"' "$T/out")" 1
+check "…y no a otra persona" "$(call qf GET 'documentos.php?id=docedit01' >/dev/null; grep -c 'envioPrueba12345' "$T/out")" 0
+echo "Bloqueo por usuario y equipo:"
+calli() { # ip sesion metodo ruta [json]
+  local c; c=$(curl -s --interface "$1" -b "$T/$2" -c "$T/$2" "$BASE/api/sesion.php" | sed -E 's/.*"csrf":"([a-f0-9]+)".*/\1/')
+  curl -s --interface "$1" -o "$T/out" -w "%{http_code}" -b "$T/$2" -c "$T/$2" -X "$3" -H "Content-Type: application/json" -H "X-CSRF-Token: $c" "$BASE/api/$4" ${5:+--data "$5"}
+}
+for i in 1 2 3 4 5; do calli 127.0.0.2 atk POST login.php '{"usuario":"admin","clave":"mala"}' >/dev/null; done
+check "Desde el equipo atacante, el admin queda bloqueado" "$(calli 127.0.0.2 atk POST login.php '{"usuario":"admin","clave":"Central2026"}')" 429
+check "Pero el admin sí entra desde su propio equipo" "$(calli 127.0.0.1 adm2 POST login.php '{"usuario":"admin","clave":"Central2026"}')" 200
+for i in $(seq 1 20); do calli 127.0.0.3 spray POST login.php "{\"usuario\":\"inventado$i\",\"clave\":\"Prueba2026\"}" >/dev/null; done
+check "Probar claves en muchas cuentas bloquea ese equipo" "$(calli 127.0.0.3 spray POST login.php '{"usuario":"carla","clave":"Revisa2026"}')" 429
+check "…sin afectar a la misma cuenta desde otro equipo" "$(calli 127.0.0.4 carla2 POST login.php '{"usuario":"carla","clave":"Revisa2026"}')" 200
+for i in $(seq 1 6); do for j in 1 2 3 4 5; do calli 127.0.1.$i dist$i POST login.php '{"usuario":"pia2","clave":"mala"}' >/dev/null; done; done
+check "Muchos intentos en una cuenta desde varios lugares la bloquean (tope por cuenta)" "$(calli 127.0.2.1 dist POST login.php '{"usuario":"pia2","clave":"mala"}')" 429
+call admin GET 'bitacora.php?limite=500' >/dev/null
+for v in ádmin ÁDMIN àdmin admín Admin; do calli 127.0.3.1 var POST login.php "{\"usuario\":\"$v\",\"clave\":\"mala\"}" >/dev/null; done
+check "Escribir el usuario con tildes o mayúsculas cuenta como la misma cuenta" "$(calli 127.0.3.1 var POST login.php '{"usuario":"admin","clave":"Central2026"}')" 429
+for i in $(seq 1 10); do calli 127.0.5.1 par$i POST login.php '{"usuario":"carla","clave":"mala"}' >/dev/null & done; wait
+check "Muchos intentos a la vez se cuentan todos (sin carreras)" "$(calli 127.0.5.1 par0 POST login.php '{"usuario":"carla","clave":"Revisa2026"}')" 429
+call admin GET 'bitacora.php?limite=500' >/dev/null
+check "Lo escrito al azar como usuario no queda en la bitácora" "$(grep -c 'inventado' "$T/out")$(grep -c 'usuario desconocido' "$T/out")" 01
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429

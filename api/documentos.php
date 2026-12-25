@@ -22,16 +22,17 @@ function save_doc(array $d, array $u, int $version): int {
     $res = doc_resumen($d);
     $d = doc_fix_maps($d);
     $st = q('UPDATE documentos SET nombre = ?, sucursal = ?, estado = ?, datos = ?, resumen = ?, version = version + 1, actualizado_por = ? WHERE id = ? AND version = ?',
-        [mb_substr((string) ($d['nombre'] ?? ''), 0, 200), mb_substr((string) ($d['sucursal'] ?? ''), 0, 120), $estado, json_encode($d, JSON_UNESCAPED_UNICODE), json_encode($res, JSON_UNESCAPED_UNICODE), $u['id'], $d['id'], $version]);
+        [mb_substr((string) ($d['nombre'] ?? ''), 0, 200), mb_substr((string) ($d['sucursal'] ?? ''), 0, 120), $estado, json_guardar($d), json_guardar($res), $u['id'], $d['id'], $version]);
     if ($st->rowCount() !== 1) return 0;
     return $version + 1;
 }
 // Un documento nuevo nace abierto y sin conteo, revisiones ni aprobación: solo se aceptan sus datos de carga.
 // Así nadie (ni siquiera con la API directa) puede crear un documento ya contado o aprobado.
 const ITEM_FIELDS = ['id', 'sku', 'codigo', 'producto', 'categoria', 'cantidad', 'lote', 'precio', 'vencimiento', 'unidad', 'fueraCatalogo'];
-function new_doc(array $d, array $u): array {
+// Productos del documento: solo los campos conocidos, con su forma (al crear y cuando el administrador los corrige).
+function limpiar_items($lista): array {
     $items = [];
-    foreach (is_array($d['items'] ?? null) ? $d['items'] : [] as $it) {
+    foreach (is_array($lista) ? $lista : [] as $it) {
         if (!is_array($it)) continue;
         $x = [];
         foreach (ITEM_FIELDS as $k) if (array_key_exists($k, $it)) $x[$k] = $it[$k];
@@ -39,8 +40,13 @@ function new_doc(array $d, array $u): array {
         $x['cantidad'] = is_numeric($x['cantidad'] ?? null) ? 0 + $x['cantidad'] : 0;
         $x['precio'] = is_numeric($x['precio'] ?? null) ? 0 + $x['precio'] : 0;
         foreach (['sku', 'codigo', 'producto', 'categoria', 'lote', 'vencimiento', 'unidad'] as $k) if (isset($x[$k])) $x[$k] = mb_substr((string) $x[$k], 0, 255);
+        if (isset($x['fueraCatalogo'])) $x['fueraCatalogo'] = (bool) $x['fueraCatalogo'];
         $items[] = $x;
     }
+    return $items;
+}
+function new_doc(array $d, array $u): array {
+    $items = limpiar_items($d['items'] ?? []);
     return [
         'id' => (string) ($d['id'] ?? ''), 'tipo' => (string) ($d['tipo'] ?? ''),
         'nombre' => mb_substr(trim((string) ($d['nombre'] ?? '')), 0, 200), 'sucursal' => mb_substr(trim((string) ($d['sucursal'] ?? '')), 0, 120),
@@ -174,7 +180,7 @@ if ($m === 'POST') {
     $res = doc_resumen($d);
     $d = doc_fix_maps($d);
     q('INSERT INTO documentos (id, tipo, nombre, sucursal, estado, datos, resumen, creado_por, actualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [$d['id'], $d['tipo'], mb_substr((string) ($d['nombre'] ?? ''), 0, 200), mb_substr((string) ($d['sucursal'] ?? ''), 0, 120), doc_estado($d), json_encode($d, JSON_UNESCAPED_UNICODE), json_encode($res, JSON_UNESCAPED_UNICODE), $u['id'], $u['id']]);
+        [$d['id'], $d['tipo'], mb_substr((string) ($d['nombre'] ?? ''), 0, 200), mb_substr((string) ($d['sucursal'] ?? ''), 0, 120), doc_estado($d), json_guardar($d), json_guardar($res), $u['id'], $u['id']]);
     // Los hitos del documento los registra el servidor (la app no puede omitirlos ni inventarlos).
     audit_server('Servidor: documento creado', ['doc_id' => $d['id'], 'doc' => $d['nombre'] ?? null, 'sucursal' => $d['sucursal'] ?? null,
         'detalle' => ($d['tipo'] === 'inventario' ? 'inventario' : 'pedido') . ' · ' . count($d['items']) . ' productos' . (!empty($d['guia']) ? ' · guía ' . $d['guia'] : '')]);
@@ -191,7 +197,7 @@ if ($m === 'DELETE') {
     // La QF puede eliminar un inventario mal cargado mientras nadie ha contado.
     $sinConteo = ($srv['tipo'] ?? '') === 'inventario' && empty($srv['finishedAt']) && empty((array) ($srv['counts'] ?? [])) && empty($srv['extras'] ?? []);
     if (!($u['rol'] === 'admin' || ($u['rol'] === 'qf' && $sinConteo))) { audit_server('Intento de eliminar documento sin permiso', ['resultado' => 'denegado', 'doc_id' => $id]); fail('No puedes eliminar este documento.', 403); }
-    audit_server('Eliminó documento', ['doc_id' => $id, 'doc' => $srv['nombre'] ?? null, 'sucursal' => $srv['sucursal'] ?? null]);
+    audit_server('Eliminó documento', ['doc_id' => $id, 'doc' => $srv['nombre'] ?? null, 'sucursal' => $srv['sucursal'] ?? null, 'detalle' => ($srv['tipo'] ?? 'documento') . ' · ' . count($srv['items'] ?? []) . ' productos']);
     q('DELETE FROM evidencias WHERE documento_id = ?', [$id]);
     q('DELETE FROM documentos WHERE id = ?', [$id]);
     out(['ok' => true]);
@@ -211,10 +217,29 @@ if ($m === 'PUT') {
     // $new parte del documento del servidor: solo se copian los campos que cada rol puede cambiar.
     // Fechas de fin y aprobación, quién contó/aprobó y la creación los decide el servidor.
 
+    $editado = [];
     if ($rol === 'admin') {
-        // El administrador puede corregir los datos del documento (nombre, sucursal, productos)…
-        foreach (['nombre', 'sucursal', 'fechaSistema', 'items'] as $k) if (array_key_exists($k, $cli)) $new[$k] = $cli[$k];
-        if (array_key_exists('sucursal', $cli) && trim((string) $cli['sucursal']) === '') fail('Indica la sucursal del documento.');
+        // El administrador puede corregir los datos del documento (nombre, sucursal, productos) mientras no esté aprobado.
+        // Aprobado = solo lectura: para corregirlo hay que reabrirlo (queda en la bitácora y la QF revisa de nuevo).
+        $propuesto = [];
+        if (array_key_exists('nombre', $cli)) $propuesto['nombre'] = mb_substr(trim((string) $cli['nombre']), 0, 200);
+        if (array_key_exists('sucursal', $cli)) $propuesto['sucursal'] = mb_substr(trim((string) $cli['sucursal']), 0, 120);
+        if (array_key_exists('fechaSistema', $cli)) $propuesto['fechaSistema'] = mb_substr((string) $cli['fechaSistema'], 0, 40);
+        if (array_key_exists('items', $cli)) $propuesto['items'] = limpiar_items($cli['items']);
+        if (isset($propuesto['sucursal']) && $propuesto['sucursal'] === '') fail('Indica la sucursal del documento.');
+        if (isset($propuesto['items']) && !$propuesto['items']) fail('El documento no tiene productos.');
+        if (isset($propuesto['items']) && count($propuesto['items']) > 20000) fail('El documento tiene demasiados productos.');
+        foreach ($propuesto as $k => $v) {
+            $antes = $k === 'items' ? limpiar_items($srv['items'] ?? []) : (string) ($srv[$k] ?? '');
+            // Comparación exacta (con == PHP trataría "0780…" igual que "780…" o "1e3" igual que "1000").
+            if (json_encode($v) === json_encode($antes)) continue;
+            $editado[] = $k;
+            $new[$k] = $v;
+        }
+        if ($editado && $aprobado) {
+            audit_server('Intento de cambiar un documento aprobado', ['resultado' => 'denegado', 'doc_id' => $id, 'detalle' => implode(', ', $editado)]);
+            fail('El documento está aprobado. Para corregirlo, primero reábrelo.', 409);
+        }
     }
     // Conteo: solo mientras el documento está abierto.
     if ($abierto) {
@@ -261,6 +286,19 @@ if ($m === 'PUT') {
         }
     }
     if (isset($new['obsCierre'])) $new['obsCierre'] = mb_substr(trim((string) $new['obsCierre']), 0, 1000);
+    // Número del envío: si la tablet no alcanzó a recibir la respuesta (recarga, corte), al volver sabe que este envío
+    // ya quedó guardado y no lo suma dos veces. Se guarda el último de cada persona.
+    $envio = $in['envio'] ?? null;
+    if (is_string($envio) && preg_match('/^[A-Za-z0-9]{8,40}$/', $envio)) {
+        // Los últimos 20 de cada persona: la misma cuenta puede estar en varias tablets a la vez.
+        $env = is_array($srv['_envios'] ?? null) ? $srv['_envios'] : [];
+        $mios = is_array($env[$u['id']] ?? null) ? $env[$u['id']] : [];
+        unset($env[$u['id']]);
+        $mios[] = $envio;
+        $env[$u['id']] = array_slice($mios, -20);
+        if (count($env) > 100) $env = array_slice($env, -100, null, true);
+        $new['_envios'] = $env;
+    }
     $nv = save_doc($new, $u, $version);
     if (!$nv) out(['ok' => false, 'error' => 'Otro equipo modificó este documento.', 'conflicto' => true], 409);
     $new['_version'] = $nv;
@@ -268,6 +306,18 @@ if ($m === 'PUT') {
     $hito = ['doc_id' => $new['id'] ?? $id, 'doc' => $new['nombre'] ?? null, 'sucursal' => $new['sucursal'] ?? null];
     if ($abierto && !empty($new['finishedAt'])) audit_server('Servidor: conteo cerrado', $hito + ['detalle' => 'contó ' . ($new['contadoPor'] ?? '') . ' · cerró ' . ($new['cerradoPor'] ?? '')]);
     if (empty($srv['verifiedAt']) && !empty($new['verifiedAt'])) audit_server('Servidor: documento aprobado', $hito + ['detalle' => 'observación: ' . mb_substr((string) ($new['obsCierre'] ?? ''), 0, 500)]);
+    if ($editado) {
+        $det = [];
+        foreach ($editado as $k) {
+            if ($k === 'items') {
+                $a = []; foreach ($srv['items'] ?? [] as $it) if (is_array($it)) $a[(string) ($it['id'] ?? '')] = $it;
+                $b = []; foreach ($new['items'] as $it) $b[$it['id']] = $it;
+                $cant = 0; foreach ($b as $k2 => $it) if (isset($a[$k2]) && (float) ($a[$k2]['cantidad'] ?? 0) != (float) $it['cantidad']) $cant++;
+                $det[] = 'productos: ' . count($a) . ' → ' . count($b) . ' · ' . count(array_diff_key($b, $a)) . ' agregados · ' . count(array_diff_key($a, $b)) . ' quitados · ' . $cant . ' con cantidad del sistema distinta';
+            } else $det[] = $k . ': «' . mb_substr((string) ($srv[$k] ?? ''), 0, 120) . '» → «' . mb_substr((string) $new[$k], 0, 120) . '»';
+        }
+        audit_server('Servidor: documento editado', $hito + ['detalle' => implode(' · ', $det)]);
+    }
     if ($reabrir) audit_server('Servidor: documento reabierto', $hito + ['detalle' => ($aprobado ? 'estaba aprobado' : 'estaba cerrado') . ' · vez ' . ($new['reopened'] ?? 1)]);
     out(['ok' => true, 'documento' => doc_for_user($new, $u)]);
 }

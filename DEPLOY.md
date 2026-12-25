@@ -66,6 +66,12 @@ gcloud run deploy revision --source . --region=southamerica-west1 \
 
 Abrir la URL de Cloud Run: la app pide **crear el administrador**. Después, desde el menú de usuario: **Usuarios**, **Maestro de productos** y **Subir costos**.
 
+**Revisar la IP en la bitácora (después de cada cambio de `apache.conf`):** entrar desde una tablet y abrir la bitácora. En "Inicio de sesión", la IP debe ser la pública de la sucursal, no una `169.254.…`.
+
+- Si aparece `169.254.…` (o cualquier IP interna de Google), el balanceador usa otra red: agregarla en `RemoteIPInternalProxy` de `servidor/apache.conf`.
+- Mientras tanto, el bloqueo por IP queda desactivado solo (para no bloquear a todos). Siguen activos el bloqueo por usuario y el tope por cuenta.
+- La configuración solo confía en el balanceador: una IP escrita a mano en `X-Forwarded-For` se ignora (probado con Apache 2.4 y `mod_remoteip`).
+
 ### 2.5 Respaldos
 
 ```bash
