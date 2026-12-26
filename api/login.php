@@ -27,6 +27,8 @@ $kC = 'c:' . substr(hash('sha256', $cuenta), 0, 40);
 // de Google 35.191.x / 130.211.0-3.x, o una red privada), la comparten todos y bloquearla dejaría a todos sin acceso.
 $ipUtil = $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE) !== false
     && !preg_match('/^(169\.254\.|35\.191\.|130\.211\.[0-3]\.)/', $ip);
+// Cada intento cuesta (la clave se verifica con bcrypt): tope de 120 por minuto por equipo (holgado por si varias sucursales salen a internet por la misma IP), si la IP es la del cliente.
+if ($ipUtil) frenar('login', 120, 60, 1, $red);   // en IPv6, por red /64
 if (random_int(1, 50) === 1) q('DELETE FROM intentos_login WHERE (bloqueado_hasta > 0 AND bloqueado_hasta < ?) OR (bloqueado_hasta < 0 AND -bloqueado_hasta < ?) OR (usuario NOT LIKE "u:%" AND usuario NOT LIKE "ip:%" AND usuario NOT LIKE "c:%")', [$now, $now]);
 $hastaDe = function (string $k) use ($now): int {
     $b = (int) (q('SELECT bloqueado_hasta FROM intentos_login WHERE usuario = ?', [$k])->fetchColumn() ?: 0);
@@ -34,7 +36,8 @@ $hastaDe = function (string $k) use ($now): int {
 };
 $hasta = max($hastaDe($kU), $ipUtil ? $hastaDe($kI) : 0, $hastaDe($kC));
 if ($hasta > $now) {
-    audit_server('Inicio de sesión bloqueado', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado', 'detalle' => 'demasiados intentos fallidos']);
+    // Una vez por minuto por cuenta y equipo: los reintentos durante el bloqueo no llenan la bitácora.
+    if (contar_limite('a:bloq:' . $kU, 60000) === 1) audit_server('Inicio de sesión bloqueado', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado', 'detalle' => 'demasiados intentos fallidos']);
     fail('Demasiados intentos fallidos. Espera ' . (int) ceil(($hasta - $now) / 60000) . ' min y vuelve a intentar.', 429);
 }
 // Se verifica igual aunque el usuario no exista, para no revelar cuáles existen por el tiempo de respuesta.
@@ -55,6 +58,8 @@ if (!$u || !$ok) {
     $bI = $ipUtil && $sumar($kI, MAX_INTENTOS_IP, BLOQUEO_IP_MS, VENTANA_MS)[1];
     $bC = $sumar($kC, MAX_INTENTOS_CUENTA, BLOQUEO_CUENTA_MS, VENTANA_MS)[1];
     // En la bitácora va el usuario solo si existe (lo escrito al azar no se guarda para siempre).
+    // Con usuario desconocido (nombres al azar), a lo más 5 por minuto por equipo; los bloqueos siempre se anotan.
+    if ($u || $bU || $bI || $bC || contar_limite('a:desc:' . $kI, 60000) <= 5)
     audit_server('Inicio de sesión fallido', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado',
         'detalle' => "intento $n" . ($bU ? ' · bloqueado 5 min en este equipo' : '') . ($bI ? ' · equipo bloqueado 15 min por intentos en varias cuentas' : '') . ($bC ? ' · cuenta bloqueada 15 min por intentos desde varios lugares' : '')]);
     fail($bU || $bI || $bC ? 'Demasiados intentos fallidos. Espera unos minutos y vuelve a intentar.' : 'Usuario o contraseña incorrectos.', 401);
@@ -66,4 +71,4 @@ $_SESSION['uid'] = $u['id'];
 $_SESSION['csrf'] = rand_id(32);
 me(true);
 audit_server('Inicio de sesión');
-out(['ok' => true, 'usuario' => user_public($u), 'csrf' => $_SESSION['csrf']]);
+out(['ok' => true, 'usuario' => user_public($u), 'csrf' => csrf_token()]);

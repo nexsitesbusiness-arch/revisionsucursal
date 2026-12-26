@@ -112,7 +112,7 @@
     const opt = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
     if (method !== 'GET') opt.headers['X-CSRF-Token'] = csrf;
     if (raw) opt.body = raw;
-    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body, (k, v) => (k === '_hay' || k === '_base' || k === '_rev' || k === '_enviado' || k === '_envio' ? undefined : v)); }
+    else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body, (k, v) => (k === '_hay' || k === '_base' || k === '_baseRev' || k === '_rev' || k === '_enviado' || k === '_envio' ? undefined : v)); }
     let res;
     try { res = await fetch('api/' + path, opt); }
     catch (e) { throw Object.assign(new Error('No hay conexión con el servidor. Revisa la señal e intenta de nuevo.'), { offline: true }); }
@@ -140,9 +140,11 @@
   const pendingSync = new Set();
   const PEND_KEY = 'revision-pendientes';
   // Campos que decide el servidor: después de guardar se toman siempre de su respuesta.
-  const SRV_FIELDS = ['_version', 'finishedAt', 'contadoPor', 'cerradoPor', 'verifiedAt', 'verifiedBy', 'reopened', 'revisionIni', 'obsCierre', 'creado', 'creadoPor'];
+  const SRV_FIELDS = ['_version', 'finishedAt', 'contadoPor', 'cerradoPor', 'verifiedAt', 'verifiedBy', 'reopened', 'revisionIni', 'obsCierre', 'creado', 'creadoPor', 'aproboQuienConto'];
   const snapshot = (o) => JSON.parse(JSON.stringify({ counts: o.counts || {}, extras: o.extras || [] }));
-  function setBase(o) { o._base = snapshot(o); }
+  // Revisiones tal como estaban en el último guardado: en un choque (409) solo gana lo que esta tablet cambió desde entonces.
+  const snapRev = (o) => JSON.parse(JSON.stringify({ review: o.review || {}, recount: o.recount || {} }));
+  function setBase(o) { o._base = snapshot(o); o._baseRev = snapRev(o); }
   // El servidor devuelve los últimos números de envío de esta persona que guardó (de cualquier tablet).
   // Envíos sin respuesta (o._enviado): si alguno sí quedó guardado, la base pasa a ser lo que se envió en el último
   // de ellos; así mergeLocal solo agrega lo registrado después y nada se suma dos veces.
@@ -178,22 +180,35 @@
     }
     d.evid = { ...(mine.evid || {}), ...(d.evid || {}) };
     if (mine.venc) d.venc = { ...(d.venc || {}), ...mine.venc };
-    const tr = new Map([...(d.tramos || []), ...(mine.tramos || [])].map((t) => [t.ini + '|' + (t.por || ''), t]));
+    const tr = new Map([...(d.tramos || []), ...(mine.tramos || [])].map((t) => [(t.iniT || t.ini) + '|' + (t.por || ''), t]));
     d.tramos = [...tr.values()].sort((a, b) => a.ini - b.ini);
-    if (!d.verifiedAt) for (const k of ['review', 'recount']) d[k] = { ...(d[k] || {}), ...(mine[k] || {}) };
+    // Las revisiones de una copia anterior a la reapertura ya no valen (el servidor las guardó como revisiones anteriores).
+    if (!d.verifiedAt && (mine.reopened || 0) >= (srv.reopened || 0)) {
+      for (const k of ['review', 'recount']) {
+        const br = mine._baseRev ? mine._baseRev[k] || {} : null;
+        d[k] = d[k] || {};
+        // Una revisión que esta tablet no tocó desde el último guardado no pisa la del servidor (quizás otra QF la cambió).
+        for (const [id, v] of Object.entries(mine[k] || {})) if (!br || !d[k][id] || JSON.stringify(v) !== JSON.stringify(br[id])) d[k][id] = v;
+      }
+    }
     if (!d.verifiedAt && mine.samples) { const ids = new Set((d.samples || []).map((x) => x.id)); d.samples = [...(d.samples || []), ...mine.samples.filter((x) => !ids.has(x.id))]; }
     d.log = mine.log || [];
     // Lo que esta tablet pidió y el servidor aún no tiene: finalizar, aprobar, reabrir o iniciar la revisión.
-    if (mine.finishedAt && !srv.finishedAt) { d.finishedAt = mine.finishedAt; if (mine.contadoPor) d.contadoPor = mine.contadoPor; }
+    // Si el servidor reabrió después de la copia de esta tablet, gana la reapertura: no se vuelve a cerrar ni a aprobar.
+    const copiaVieja = (mine.reopened || 0) < (srv.reopened || 0);
+    if (mine.finishedAt && !srv.finishedAt && !copiaVieja) d.finishedAt = mine.finishedAt;
     if (!mine.finishedAt && srv.finishedAt && (mine.reopened || 0) > (srv.reopened || 0)) {
       d.finishedAt = null; d.reopened = mine.reopened;
       ['verifiedAt', 'verifiedBy', 'obsCierre', 'revisionIni'].forEach((k) => delete d[k]);
       d.review = {}; d.recount = {};
     }
-    if (mine.verifiedAt && !srv.verifiedAt) { d.verifiedAt = mine.verifiedAt; d.obsCierre = mine.obsCierre; }
+    if (mine.verifiedAt && !srv.verifiedAt && !copiaVieja) { d.verifiedAt = mine.verifiedAt; d.obsCierre = mine.obsCierre; }
     if (mine.revisionIni && !srv.revisionIni) d.revisionIni = mine.revisionIni;
-    d._base = snapshot(srv);
+    d._base = snapshot(srv); d._baseRev = snapRev(srv);
     return d;
+  }
+  function avisoReabierto() {
+    info('El documento fue reabierto', 'Mientras contabas, este documento se reabrió en otro equipo, así que tu cierre no se aplicó. Lo que registraste sí quedó guardado. Ábrelo de nuevo y vuelve a finalizar cuando termines.');
   }
   const hayCambiosDeConteo = (o) => JSON.stringify(snapshot(o)) !== JSON.stringify(o._base || snapshot({}));
   // Devuelve true si el servidor guardó el documento.
@@ -202,19 +217,22 @@
     if (!o || !SERVER || !me) return false;
     clearTimeout(syncTimers.get(id));
     const sentRev = o._rev || 0;
-    const sent = snapshot(o);
+    const sent = snapshot(o), sentRev2 = snapRev(o);
     try {
       // Cada envío lleva un número; la copia del equipo lo recuerda junto con lo enviado (ver restorePending).
       const envio = uid() + uid();
       o._enviado = [...(o._enviado || []), { id: envio, snap: sent }].slice(-10);
       keepPending();
-      const r = await api('documentos.php?id=' + encodeURIComponent(id), { method: 'PUT', body: { version: o._version, documento: o, envio } });
+      // Lo que solo escribe el servidor (registro de quién contó, revisiones anteriores) no se reenvía: el envío no crece.
+      const { registro, revisionesAnteriores, _envio, _envios, ...cuerpo } = o; // eslint-disable-line no-unused-vars
+      const r = await api('documentos.php?id=' + encodeURIComponent(id), { method: 'PUT', body: { version: o._version, documento: cuerpo, envio } });
       const d = r.documento;
+      if (r.aviso === 'reabierto') avisoReabierto();
       // El servidor manda en estos campos (quién finalizó, aprobó, cuándo, etc.).
       SRV_FIELDS.forEach((k) => { if (k in d) o[k] = d[k]; else delete o[k]; });
       // Al reabrir, el servidor borra las revisiones: la tablet las borra igual.
       if (!d.review || !Object.keys(d.review).length) { if (o.review && Object.keys(o.review).length && !o.finishedAt) { o.review = {}; o.recount = {}; } }
-      o._base = sent;
+      o._base = sent; o._baseRev = sentRev2;
       delete o._enviado;
       if ((o._rev || 0) === sentRev) { pendingSync.delete(id); keepPending(); }
       else scheduleSync(o, 300); // hubo cambios mientras se guardaba
@@ -233,6 +251,8 @@
         }
         // Otro equipo guardó antes: se une lo de ambos y se vuelve a guardar.
         // Si nuestro envío anterior sí quedó guardado (la respuesta se perdió), se parte desde lo enviado.
+        // Si esta tablet cerró sobre una copia de antes de una reapertura, el cierre no vale: se avisa.
+        if (o.finishedAt && !srv.finishedAt && (o.reopened || 0) < (srv.reopened || 0)) avisoReabierto();
         usarEnviado(o, srv);
         const merged = mergeLocal(srv, o);
         replaceDoc(merged);
@@ -243,11 +263,16 @@
       } else if (e.offline) {
         setSyncState('Sin conexión: los cambios quedan guardados en este equipo y se enviarán al volver la señal.');
         syncTimers.set(id, setTimeout(() => syncDoc(id), 15000));
-      } else if (!e.status || e.status >= 500) {
-        // Falla del servidor (500/503, sobrecarga, reinicio): igual que sin señal, lo registrado se conserva y se reintenta.
+      } else if (!e.status || e.status >= 500 || e.status === 429) {
+        // Falla del servidor (500/503, sobrecarga, reinicio) o tope de frecuencia (429): igual que sin señal, lo registrado se conserva y se reintenta.
         keepPending();
         setSyncState('El servidor no respondió bien: los cambios quedan guardados en este equipo y se reintentará en un momento.');
         syncTimers.set(id, setTimeout(() => syncDoc(id), 15000));
+      } else if (e.status === 413) {
+        // Demasiado grande para el servidor: no se descarta lo contado (queda en el equipo); hay que avisar al administrador.
+        keepPending();
+        setSyncState('El documento es demasiado grande para guardarlo: lo contado queda en este equipo.');
+        info('No se pudo guardar', 'El documento quedó demasiado grande para el servidor. Lo que contaste sigue guardado en este equipo; avísale al administrador.');
       } else if (e.status !== 401) {
         pendingSync.delete(id);
         keepPending();
@@ -2591,6 +2616,7 @@
           <h2 class="page-title">${current.tipo === 'inventario' ? 'Reporte de desviaciones' : 'Diferencias del pedido'}</h2>
         </div>
         ${current.verifiedAt ? `<span class="pill ok big-pill">${ic('check')} Aprobado por ${esc(current.verifiedBy || 'QF')} · ${fmtDate(current.verifiedAt)}</span>` : ''}
+        ${current.verifiedAt && current.aproboQuienConto ? `<span class="pill warn big-pill" title="Quien aprobó también registró cantidades en este documento">${ic('alert')} Aprobó quien también contó</span>` : ''}
       </div>
       ${byValue || !order.length ? '' : `<div class="load-status warn" style="margin-bottom:14px">${ic('alert')}<span>Sin costos cargados: el orden ABC se calcula por <b>unidades</b> de diferencia. Para ordenarlo por valor, ${isAdmin() ? 'carga los costos en Menú → Maestro de productos' : 'pídele al administrador que cargue los costos'}.</span></div>`}
       <div class="kpis five">
@@ -3981,9 +4007,11 @@
       st = { n: list.length, total: logRows.length, people: new Set(list.map((r) => r.usuario).filter(Boolean)).size, reviews: reviews.length,
         avg: reviews.length ? Math.round(reviews.reduce((s, r) => s + (r.duracionSeg || 0), 0) / reviews.length) : null, denied: list.filter((r) => r.resultado === 'denegado').length };
     }
+    // Con servidor y sin fecha ni documento, los indicadores son de hoy (la lista sí muestra todo).
+    const per = SERVER && logStats && logStats.periodo === 'hoy' ? ' · hoy (elige fechas para otro período)' : '';
     $('#logStats').innerHTML = `
-      <div class="kpi"><div class="l">Registros</div><div class="v">${st.n.toLocaleString('es-CL')}</div><div class="s">de ${st.total.toLocaleString('es-CL')} en total</div></div>
-      <div class="kpi"><div class="l">Usuarios</div><div class="v">${st.people}</div><div class="s">con actividad en el filtro</div></div>
+      <div class="kpi"><div class="l">Registros</div><div class="v">${st.n.toLocaleString('es-CL')}</div><div class="s">de ${st.total.toLocaleString('es-CL')} en total${per}</div></div>
+      <div class="kpi"><div class="l">Usuarios</div><div class="v">${st.people}</div><div class="s">con actividad en el filtro${per}</div></div>
       <div class="kpi"><div class="l">Productos revisados</div><div class="v">${st.reviews.toLocaleString('es-CL')}</div><div class="s">${st.reviews ? 'promedio ' + fmtSecs(st.avg) + ' por producto' : 'sin revisiones'}</div></div>
       <div class="kpi ${st.denied ? 'bad' : ''}"><div class="l">Accesos denegados</div><div class="v">${st.denied}</div><div class="s">intentos fallidos o sin permiso</div></div>`;
     if (!list.length) { $('#logList').innerHTML = '<div class="empty">No hay registros con estos filtros.</div>'; return; }

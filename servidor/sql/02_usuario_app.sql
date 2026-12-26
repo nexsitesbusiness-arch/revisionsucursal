@@ -7,5 +7,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON sesiones TO 'revision_app'@'%';
 GRANT SELECT, INSERT, UPDATE ON configuracion TO 'revision_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON documentos TO 'revision_app'@'%';
 GRANT SELECT, INSERT, DELETE ON evidencias TO 'revision_app'@'%';
+-- Documentos eliminados: solo leer e insertar (la copia no se puede borrar desde la app).
+GRANT SELECT, INSERT ON documentos_eliminados TO 'revision_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON limites TO 'revision_app'@'%';
 -- Bitácora: solo leer e insertar.
 GRANT SELECT, INSERT ON bitacora TO 'revision_app'@'%';

@@ -2,6 +2,74 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 26-12-2026 · Fase 1 de la auditoría: autoría desde el servidor, librerías propias y topes
+
+Esta entrega corrige los puntos de la Fase 1 del plan (30 días). Cada uno tiene su prueba.
+
+1. **Quién contó y cuándo lo decide el servidor (UPA-021, UPA-018):**
+   - Los tramos del conteo (`tramos`) se guardan con el nombre de la sesión y la hora del servidor. Cada persona solo agrega o cambia sus propios tramos, y las horas imposibles se ajustan (desde un día antes de crear el documento hasta ahora).
+   - Cada guardado con cambios de cantidad deja un `registro` (quién, cuándo, cuántos). `contadoPor` sale de ahí al cerrar, ordenado por quién registró más.
+   - Cada revisión de la QF guarda quién, cuándo y cuánto tardó según el servidor (`por`, `porId`, `ts`). Una revisión que no cambió conserva la original.
+   - La bitácora del servidor registra: "Servidor: cantidades guardadas" (producto y "antes → después"), "Servidor: producto revisado" y "Servidor: revisión aleatoria".
+2. **Un cierre viejo no deshace una reapertura (UPA-008):** si una tablet con una copia de antes de la reapertura intenta cerrar, el servidor lo ignora y lo anota ("Cierre rechazado: copia anterior a la reapertura"). En la app, `mergeLocal()` ya no revive el cierre ni la aprobación de una copia vieja. Al reabrir, la revisión anterior queda guardada en `revisionesAnteriores` (las últimas 20), que el auxiliar no recibe.
+3. **Separación de funciones (UPA-022, mitigación):** si quien aprueba también contó, el reporte lo muestra ("Aprobó quien también contó"), queda en el documento (`aproboQuienConto`) y en la bitácora. No se bloquea: es una decisión del negocio.
+4. **Fotos de evidencia (UPA-024):**
+   - Con el documento aprobado no se suben ni borran fotos.
+   - El auxiliar solo sube con el conteo abierto.
+   - Una foto se borra solo con el documento abierto, o si es propia y tiene menos de una hora (cerrado sin aprobar).
+   - Tope de 150 fotos y 250 MB por documento.
+   - Subir y borrar quedan en la bitácora con la huella SHA-256 de la foto.
+5. **Eliminar un documento es recuperable (UPA-007):** antes de borrarlo, el servidor guarda una copia completa en `documentos_eliminados` (la app solo puede leer e insertar ahí) y las fotos no se borran. DEPLOY.md explica cómo devolverlo.
+6. **Lista y bitácora rápidas con mucho volumen (UPA-026, UPA-019):**
+   - La lista de documentos de QF y auxiliar se filtra por sucursal en la base, de a 1.000, en vez de traer todo y filtrar en PHP.
+   - Los indicadores de la bitácora, sin fechas elegidas, son los de hoy (antes recorrían toda la tabla).
+   - Medido con 1 millón de filas: de 4,6 s a 0,1 s.
+7. **Librerías incluidas en la app, sin CDN (UPA-013, UPA-015):**
+   - Excel: xlsx **0.20.3**. La 0.18.5 tenía CVE-2023-30533 y CVE-2024-22363.
+   - Word: mammoth **1.13.1**. La 1.6.0 tenía CVE-2025-11849.
+   - PDF: pdf.js **4.10.38**. La 3.11 tenía CVE-2024-4367; además se abre con `isEvalSupported: false`.
+   - lz-string 1.5.0, igual que antes.
+   - Todas quedan en `vendor/`, con su origen, licencia y huella en `vendor/LEEME.md`. Se verificó cada descarga contra el registro de npm.
+   - La política de seguridad (CSP) ya no permite scripts de cdnjs ni de jsdelivr en general. Solo permite las rutas exactas del lector de fotos (tesseract 5.1.1, que sigue en el CDN con SRI porque pesa ~15 MB) y agrega `frame-src 'none'`.
+   - Con servidor, la CSP también va como cabecera (`apache.conf`, `_headers`) con `frame-ancestors 'none'`.
+   - El service worker ya no guarda páginas de error como copia sin conexión.
+8. **Topes de tamaño y frecuencia (UPA-003, UPA-004):**
+   - Tamaño: 2 MB por solicitud (documentos 16 MB, maestro 30 MB).
+   - Frecuencia, por persona: documentos, fotos, bitácora, guía, maestro, usuarios, clave, colores y ajustes (tabla nueva `limites`). La tabla completa está en DEPLOY.md.
+   - Al pasarse, la respuesta es 429. La tablet lo trata como una falla pasajera: guarda lo registrado y reintenta.
+   - Las visitas sin iniciar sesión ya no crean filas en `sesiones`: el token CSRF de la pantalla de entrada va en la cookie `REVCSRF`.
+   - Los intentos con usuarios inventados dejan a lo más 5 filas por minuto por equipo en la bitácora, y los reintentos durante un bloqueo, 1 por minuto.
+9. **Pruebas antes de publicar (UPA-011):** `.github/workflows/pruebas.yml` corre todas las pruebas en cada pull request. `pages.yml` solo publica la demo si pasan.
+10. **Producción (UPA-016):** DEPLOY.md agrega:
+    - cuenta de servicio propia con permisos mínimos;
+    - balanceador con Cloud Armor y `--ingress` (recomendado, con costo);
+    - cómo recuperar un documento eliminado;
+    - los ajustes de GitHub que conviene activar.
+
+**Para publicar en producción:** antes del código nuevo, ejecutar `servidor/sql/03_fase1.sql` y sus dos permisos (solo agrega tablas).
+
+**Lo que encontró la revisión independiente (corregido):**
+- **Tramos duplicados (alto):** con el reloj de la tablet adelantado, cada guardado agregaba un tramo nuevo. Ahora la clave es la hora que mandó la tablet; si hubo que ajustarla, queda en `iniT`.
+- **Lector de fotos bloqueado con servidor (alto):** la CSP en cabecera también rige al service worker, y no lo dejaba descargar tesseract. Se agregaron sus dos rutas exactas. Ahora la prueba se corre también con Apache y la configuración real (`servidor/tests/apache_local.sh`).
+- **`prueba-camara.html`:** su script pasó a `prueba-camara.js`, porque la CSP no permite scripts en línea.
+- **Cierre sobre una copia vieja:** antes se descartaba sin avisar. Ahora la tablet muestra "El documento fue reabierto" y la persona vuelve a finalizar.
+- **Fotos:** quitar del documento una foto que no se puede borrar ya no la saca del reporte (`evid_servidor()`, misma regla que el borrado: `puede_borrar_foto()`).
+- **Lo contado y el error 413:** la tablet ya no reenvía `registro` ni `revisionesAnteriores`, que solo escribe el servidor. Si el documento igual queda demasiado grande (413), lo contado se conserva en el equipo.
+- **Revisiones en un choque (409):** una revisión que esta tablet no cambió no pisa la del servidor (`_baseRev`).
+- **Otros arreglos:**
+  - `contadoPor` usa los tramos en los conteos empezados antes de esta versión.
+  - Los indicadores de "hoy" no se aplican si se eligió una fecha "hasta".
+  - El tope lee su contador de forma atómica (`LAST_INSERT_ID`).
+  - El tope de inicio de sesión cuenta por red /64 en IPv6 y sube a 120 por minuto, por si varias sucursales salen a internet por la misma IP.
+  - La tablet ya no puede escribir "Intento de ver la bitácora".
+  - El SQL de recuperación deja el resumen en `NULL` para que se recalcule.
+
+- **Pruebas:**
+  - `smoke_api.sh`: **194 de 194** (39 nuevas).
+  - `navegador_librerias.js` (nueva): Excel, Word, PDF, foto, CSP, service worker y sitios externos. Se corre sin servidor y con Apache.
+  - `navegador_fase0.js`: con el aviso de reapertura.
+  - El resto de las pruebas de navegador pasan con y sin servidor.
+
 ## 25-12-2026 · Fase 0 de la auditoría: 2 fallas altas y 4 medias
 
 La auditoría general encontró 89 puntos (ninguno crítico). Esta entrega corrige los 2 altos y 4 medios que más riesgo tenían, cada uno con su prueba. Todas las pruebas nuevas fallan con la versión anterior y pasan con esta.

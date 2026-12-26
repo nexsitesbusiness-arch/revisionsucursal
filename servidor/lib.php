@@ -17,6 +17,8 @@ const BLOQUEO_IP_MS = 15 * 60 * 1000;
 const MAX_INTENTOS_CUENTA = 30;     // fallidos en una cuenta desde cualquier lugar (tope si la IP no es confiable)
 const BLOQUEO_CUENTA_MS = 15 * 60 * 1000;
 const MAX_FOTO_BYTES = 5 * 1024 * 1024;
+const MAX_FOTOS_DOC = 150;           // fotos por documento
+const MAX_BYTES_DOC = 250 * 1024 * 1024; // y peso total por documento
 
 // ---------- Respuestas ----------
 function security_headers(): void {
@@ -39,9 +41,12 @@ function out($data, int $code = 200): never {
 function fail(string $msg, int $code = 400, array $extra = []): never {
     out(['ok' => false, 'error' => $msg] + $extra, $code);
 }
-function json_in(): array {
-    $raw = file_get_contents('php://input') ?: '';
-    if (strlen($raw) > 30 * 1024 * 1024) fail('La solicitud es demasiado grande.', 413);
+// Tope de tamaño: 2 MB para todo, salvo documentos (16 MB, un inventario grande) y el maestro (30 MB).
+function json_in(int $max = 2 * 1024 * 1024): array {
+    $largo = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($largo > $max) fail('La solicitud es demasiado grande.', 413);
+    $raw = file_get_contents('php://input', false, null, 0, $max + 1) ?: '';
+    if (strlen($raw) > $max) fail('La solicitud es demasiado grande.', 413);
     $d = json_decode($raw, true);
     if (!is_array($d)) return [];
     // Un número fuera de rango (p. ej. 1e400) llega como infinito y después no se puede guardar: se rechaza aquí.
@@ -92,14 +97,22 @@ function db(): PDO {
 function q(string $sql, array $p = []): PDOStatement { $st = db()->prepare($sql); $st->execute($p); return $st; }
 
 // ---------- Sesión guardada en la base ----------
+// Solo se guardan en la base las sesiones con alguien adentro. Una visita sin entrar no deja fila
+// (así nadie llena la tabla con peticiones anónimas); su token CSRF va en la cookie REVCSRF (ver csrf_token()).
 class DbSession implements SessionHandlerInterface {
+    private array $habia = [];
     public function open($path, $name): bool { return true; }
     public function close(): bool { return true; }
     public function read($id): string|false {
         $r = q('SELECT datos FROM sesiones WHERE id = ?', [$id])->fetch();
+        if ($r) $this->habia[$id] = true;
         return $r ? $r['datos'] : '';
     }
     public function write($id, $data): bool {
+        if (!preg_match('/(^|;)uid\|/', $data)) {
+            if (isset($this->habia[$id])) q('DELETE FROM sesiones WHERE id = ?', [$id]);
+            return true;
+        }
         q('INSERT INTO sesiones (id, datos, actualizado) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE datos = VALUES(datos), actualizado = VALUES(actualizado)', [$id, $data, time()]);
         return true;
     }
@@ -122,7 +135,20 @@ function start_session(): void {
         audit_server('Sesión cerrada por inactividad', ['usuario_id' => $u]);
     }
     $_SESSION['ultimo'] = time();
-    if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = rand_id(32);
+    if (!empty($_SESSION['uid']) && empty($_SESSION['csrf'])) $_SESSION['csrf'] = rand_id(32);
+}
+// Token CSRF vigente. Con sesión, el de la sesión. Sin sesión (pantalla de entrada), el de la cookie REVCSRF:
+// la app lo recibe en la respuesta y lo devuelve en el encabezado; otro sitio no puede leerlo ni mandarlo.
+function csrf_token(): string {
+    if (!empty($_SESSION['uid'])) return $_SESSION['csrf'] ??= rand_id(32);
+    static $anon = null;
+    if ($anon !== null) return $anon;
+    $c = $_COOKIE['REVCSRF'] ?? '';
+    if (!is_string($c) || !preg_match('/^[a-f0-9]{32,64}$/', $c)) {
+        $c = rand_id(32);
+        if (!headers_sent()) setcookie('REVCSRF', $c, ['expires' => 0, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Strict']);
+    }
+    return $anon = $c;
 }
 
 // ---------- Usuario actual y permisos ----------
@@ -151,14 +177,45 @@ function require_role(array $roles): array {
     return $u;
 }
 // Todo cambio (POST/PUT/DELETE) debe traer el token CSRF de la sesión.
+// ---------- Fotos de evidencia ----------
+// Con el conteo abierto se puede quitar una foto (el auxiliar, solo las suyas). Cerrado sin aprobar, solo quien la subió
+// y en la primera hora. Aprobado, nunca. $ev: fila de evidencias con creado_por y reciente (1 si tiene menos de 1 hora).
+function puede_borrar_foto(array $u, string $estado, array $ev): bool {
+    $suya = (string) $ev['creado_por'] === (string) $u['id'];
+    if ($estado === 'abierto') return $u['rol'] !== 'auxiliar' || $suya;
+    return $estado !== 'aprobado' && $suya && (int) $ev['reciente'] === 1;
+}
+
+// ---------- Topes de frecuencia ----------
+// Cuenta en la tabla limites, de una vez (muchas peticiones a la vez no se pisan). Devuelve cuántas van en la ventana.
+function contar_limite(string $clave, int $ventanaMs, int $suma = 1): int {
+    $now = now_ms();
+    if (random_int(1, 200) === 1) q('DELETE FROM limites WHERE hasta < ?', [$now]);
+    $k = substr($clave, 0, 80);
+    // LAST_INSERT_ID(x) deja el valor nuevo en esta conexión: cada petición lee el suyo, aunque lleguen muchas a la vez.
+    $st = q('INSERT INTO limites (clave, n, hasta) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE n = LAST_INSERT_ID(IF(hasta < ?, VALUES(n), n + VALUES(n))), hasta = IF(hasta < ?, VALUES(hasta), hasta)',
+        [$k, $suma, $now + $ventanaMs, $now, $now]);
+    return $st->rowCount() === 1 ? $suma : (int) db()->lastInsertId();
+}
+// Tope por persona (o por equipo si no entró): pasado el máximo responde 429 y lo anota una vez en la bitácora.
+// La app trata el 429 como una falla pasajera: conserva lo registrado y reintenta.
+function frenar(string $que, int $max, int $ventanaSeg, int $suma = 1, ?string $equipo = null): void {
+    $u = me();
+    $quien = $u ? 'u' . $u['id'] : 'ip' . substr(hash('sha256', $equipo ?? client_ip()), 0, 16);
+    $n = contar_limite("f:$que:$quien", $ventanaSeg * 1000, $suma);
+    if ($n <= $max) return;
+    if ($n - $suma <= $max) audit_server('Demasiadas solicitudes', ['resultado' => 'denegado', 'detalle' => "$que: más de $max en $ventanaSeg s"]);
+    header('Retry-After: ' . $ventanaSeg);
+    fail('Demasiadas solicitudes seguidas. Espera un momento; lo registrado queda guardado y se reintenta solo.', 429);
+}
 function require_csrf(): void {
     $t = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if (is_string($t) && hash_equals($_SESSION['csrf'] ?? '', $t)) return;
+    if (is_string($t) && $t !== '' && hash_equals(csrf_token(), $t)) return;
     // Se devuelve el token vigente para que la app pueda reintentar sin recargar.
     // Si la sesión ya terminó (por ejemplo, por inactividad), se responde 401 para que la app pida entrar de nuevo.
     $publico = in_array(basename($_SERVER['SCRIPT_NAME'] ?? ''), ['login.php', 'setup.php', 'logout.php'], true);
-    if (empty($_SESSION['uid']) && !$publico) fail('Tu sesión terminó. Vuelve a entrar.', 401, ['csrf' => $_SESSION['csrf'] ?? '']);
-    fail('La solicitud no es válida. Recarga la página.', 403, ['csrf' => $_SESSION['csrf'] ?? '', 'csrf_invalido' => true]);
+    if (empty($_SESSION['uid']) && !$publico) fail('Tu sesión terminó. Vuelve a entrar.', 401, ['csrf' => csrf_token()]);
+    fail('La solicitud no es válida. Recarga la página.', 403, ['csrf' => csrf_token(), 'csrf_invalido' => true]);
 }
 // QF y auxiliar solo ven documentos de su propia sucursal.
 function can_see_doc(array $u, array $doc): bool {
@@ -271,11 +328,13 @@ function doc_for_user(array $d, array $u): array {
         $d['items'][$k]['precio'] = 0;
         unset($d['items'][$k]['vencimiento']); // el vencimiento lo audita la QF
     }
-    // Tampoco revisiones, vencimientos leídos ni la observación del cierre (los audita la QF).
-    unset($d['review'], $d['recount'], $d['samples'], $d['recountBy'], $d['venc'], $d['obsCierre']);
+    // Tampoco revisiones (ni las anteriores a una reapertura), vencimientos leídos ni la observación del cierre (los audita la QF).
+    unset($d['review'], $d['recount'], $d['samples'], $d['recountBy'], $d['venc'], $d['obsCierre'], $d['revisionesAnteriores'], $d['aproboQuienConto']);
     return doc_fix_maps($d);
 }
 // Una revisión de la QF vale solo si dice "correcta" o "corregida" y trae la observación (obligatoria).
+// Número para la bitácora: sin decimales si es entero.
+function fmt_n(float $n): string { return $n == floor($n) ? (string) (int) $n : rtrim(rtrim(number_format($n, 3, ',', ''), '0'), ','); }
 function rev_ok($rv): bool {
     return is_array($rv) && in_array($rv['decision'] ?? '', ['correcta', 'corregida'], true) && trim((string) ($rv['obs'] ?? '')) !== '';
 }

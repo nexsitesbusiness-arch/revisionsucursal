@@ -11,10 +11,12 @@ const ACCIONES_SERVIDOR = ['acceso denegado a documento', 'acceso denegado', 'ca
     'descargó guía de despacho', 'editó usuario', 'eliminó documento', 'eliminó usuario', 'error al descargar guía de despacho',
     'exportó la bitácora', 'inicio de sesión fallido', 'inicio de sesión', 'inicio de sesión bloqueado', 'intento de cambiar un documento aprobado',
     'intento de crear inventario de otra sucursal', 'intento de crear pedido sin permiso', 'intento de eliminar documento sin permiso',
-    'sesión cerrada por inactividad', 'vio la bitácora'];
+    'intento de borrar foto de evidencia', 'intento de ver la bitácora', 'demasiadas solicitudes', 'cierre rechazado: copia anterior a la reapertura', 'sesión cerrada por inactividad', 'vio la bitácora'];
 if ($m === 'POST') {
     $in = json_in();
     $ev = array_slice(is_array($in['eventos'] ?? null) ? $in['eventos'] : [], 0, 200);
+    // Tope por persona: 10.000 eventos por hora (una tablet que estuvo sin señal todo el día los manda por partes).
+    frenar('bitacora', 10000, 3600, max(1, count($ev)));
     $now = now_ms();
     $tz = new DateTimeZone('America/Santiago');
     $docs = []; $ok = 0; $rechazados = 0;
@@ -132,11 +134,24 @@ if ($m === 'GET') {
     $stats = null;
     if (empty($_GET['antes_de'])) {
         // Indicadores del filtro completo (no solo de la página).
+        // Sin fecha ni documento, los indicadores son de hoy (hora de Santiago): sobre todo el historial tardarían segundos
+        // con millones de registros. Con una fecha elegida o un documento, son de ese filtro.
+        $Ws = $W; $ps = $p; $periodo = null;
+        if (empty($_GET['desde']) && empty($_GET['hasta']) && empty($_GET['doc'])) {
+            // La bitácora solo crece: el primer n de hoy marca el inicio. Filtrar por n usa los índices (usuario, n), (doc_id, n).
+            $hoy = (new DateTime('today', new DateTimeZone('America/Santiago')))->getTimestamp() * 1000;
+            $nHoy = q('SELECT MIN(n) m FROM bitacora WHERE ts_ms >= ?', [$hoy])->fetch()['m'];
+            $Ws .= ($W ? ' AND' : ' WHERE') . ' ts_ms >= ? AND n >= ?';
+            $ps[] = $hoy; $ps[] = $nHoy === null ? PHP_INT_MAX : (int) $nHoy;
+            $periodo = 'hoy';
+        }
         $stats = q("SELECT COUNT(*) AS registros, COUNT(DISTINCT usuario) AS usuarios,
             SUM(accion IN ('Revisó producto','Modificó revisión de producto')) AS revisiones,
             AVG(CASE WHEN accion IN ('Revisó producto','Modificó revisión de producto') THEN duracion_seg END) AS seg_revision,
-            SUM(resultado = 'denegado') AS denegados FROM bitacora$W", $p)->fetch();
-        $stats['total'] = (int) q('SELECT COUNT(*) c FROM bitacora')->fetch()['c'];
+            SUM(resultado = 'denegado') AS denegados FROM bitacora$Ws", $ps)->fetch();
+        // Total: la bitácora solo crece y n es correlativo, así que el último n es el total (sin recorrer la tabla).
+        $stats['total'] = (int) (q('SELECT MAX(n) c FROM bitacora')->fetch()['c'] ?? 0);
+        $stats['periodo'] = $periodo;
         if (empty($_GET['exportar'])) audit_server('Vio la bitácora', ['doc_id' => $_GET['doc'] ?? null, 'detalle' => $W ? 'con filtros' : null]);
     }
     if (!empty($_GET['exportar'])) audit_server('Exportó la bitácora', ['detalle' => count($rows) . ' registros' . ($W ? ' · con filtros' : '')]);

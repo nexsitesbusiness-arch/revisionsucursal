@@ -50,7 +50,9 @@ const sql = (q) => execSync(`mysql --default-character-set=utf8mb4 revision -N -
   await t2.click('#btnFinish'); await t2.waitForSelector('#dlg[open]'); await t2.click('#dlgActions .primary'); await t2.waitForSelector('#dlgTitle:text("Conteo finalizado")'); await t2.click('#dlgActions .primary');
   await t2.waitForTimeout(800);
   ok(sql("SELECT estado FROM documentos WHERE id='audit-doc1'") === 'finalizado', 'el conteo queda cerrado aunque otra tablet haya guardado justo antes');
-  ok(['Pedro Aux', 'Pía Aux'].includes(sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(datos,'$.contadoPor')) FROM documentos WHERE id='audit-doc1'")), 'quien contó queda a nombre del auxiliar, no de la QF');
+  // Lo pone el servidor desde el registro: las dos personas que contaron (primero quien registró más), nunca la QF.
+  const contado = sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(datos,'$.contadoPor')) FROM documentos WHERE id='audit-doc1'");
+  ok(contado.split(', ').sort().join('|') === 'Pedro Aux|Pía Aux', 'quien contó queda a nombre de los auxiliares que contaron, no de la QF: ' + contado);
   await t1.click('#countList li.item:has-text("PRODUCTO 3") [data-act=inc]'); await t1.waitForSelector('#dlgTitle:text("El conteo ya fue cerrado")', { timeout: 8000 }).catch(() => {});
   ok(await t1.isVisible('#dlgTitle:text("El conteo ya fue cerrado")'), 'la otra tablet recibe aviso de que el conteo se cerró');
 

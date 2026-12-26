@@ -16,7 +16,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Primero todas las pruebas (pruebas.yml); si alguna falla, no se publica.
+  pruebas:
+    uses: ./.github/workflows/pruebas.yml
   deploy:
+    needs: pruebas
     runs-on: ubuntu-latest
     environment:
       name: github-pages

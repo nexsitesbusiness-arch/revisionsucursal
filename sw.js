@@ -1,12 +1,12 @@
 // Modo sin conexión: guarda la app y las librerías para poder contar sin internet.
-const CACHE = 'revision-v44';
+const CACHE = 'revision-v45';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'mapa.js', 'mapa-worker.js', 'ar.js', 'gs1.js', 'importar.js', 'bitacora.js', 'desplegable.js', 'manifest.webmanifest', 'ejemplo-pedido.csv',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   // Lector de códigos (ZXing-C++ en WebAssembly): incluido para escanear sin internet.
   'vendor/zxing/zxing-reader.js', 'vendor/zxing/zxing_reader.wasm',
-  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js',
+  // Librerías incluidas (vendor/LEEME.md): Excel y enlaces siempre; Word y PDF se guardan al usarlas por primera vez.
+  'vendor/xlsx/xlsx.full.min.js', 'vendor/lz-string/lz-string.min.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -29,16 +29,15 @@ self.addEventListener('fetch', (e) => {
     // Archivos propios: red primero (para recibir mejoras), caché si no hay conexión.
     e.respondWith(
       fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy));
+        // Solo se guarda lo que llegó bien (una página de error no debe quedar como copia sin conexión).
+        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
       }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html')))
     );
   } else {
     // Librerías y fuentes: caché primero; lo nuevo se guarda para usarlo sin conexión.
     e.respondWith(caches.match(req).then((r) => r || fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(req, copy));
+      if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
       return res;
     })));
   }

@@ -3,4 +3,4 @@
 declare(strict_types=1);
 require __DIR__ . '/_init.php';
 $u = me();
-out(['ok' => true, 'usuario' => $u ? user_public($u) : null, 'csrf' => $_SESSION['csrf']]);
+out(['ok' => true, 'usuario' => $u ? user_public($u) : null, 'csrf' => csrf_token()]);

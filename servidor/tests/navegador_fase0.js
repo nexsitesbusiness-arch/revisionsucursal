@@ -1,6 +1,6 @@
 // Fase 0 de la auditoría (tablet): lo pendiente no se pierde si el servidor falla (500/503) ni si otra persona entra
 // en la misma tablet; el nombre de un producto con HTML se muestra como texto en "Deshecho"; un enlace #p= armado
-// con HTML (modo sin servidor) no inyecta nada.
+// con HTML (modo sin servidor) no inyecta nada. Fase 1: un cierre sobre una copia de antes de una reapertura avisa.
 // Uso: bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 LOCAL=http://127.0.0.1:8765 node servidor/tests/navegador_fase0.js
 const { chromium } = require('playwright');
 const BASE = process.env.BASE || 'http://127.0.0.1:8780', LOCAL = process.env.LOCAL || 'http://127.0.0.1:8765';
@@ -97,5 +97,30 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   ok(!inj.img && !inj.b && /<b id=xssnombre>Pedido<\/b>/.test(inj.fila), 'el enlace #p= con HTML se muestra como texto y no inyecta elementos');
 
   ok(errs.length === 0, 'sin errores en la página ' + errs.join(' | '));
+  // 5. (Fase 1) Cerrar con una copia de antes de una reapertura: el cierre no se aplica y la persona recibe aviso.
+  await api(A, 'POST', 'documentos.php', { documento: { id: 'docfase05', tipo: 'pedido', nombre: 'Pedido Reabierto', sucursal: 'CL0099 CENTRO', items } });
+  const [cR, R] = await nueva();
+  await R.goto(BASE + '/'); await R.waitForSelector('#view-login:not([hidden])');
+  await entrar(R, 'pedro', 'Cuenta2026'); await abrirConteo(R, 'Pedido Reabierto');
+  await escanear(R, '7800000000017'); await R.waitForTimeout(1500);
+  let dz = (await api(A, 'GET', 'documentos.php?id=docfase05')).documento;
+  dz = (await api(A, 'PUT', 'documentos.php?id=docfase05', { version: dz._version, documento: { finishedAt: 1 } })).documento;
+  dz = (await api(A, 'PUT', 'documentos.php?id=docfase05', { version: dz._version, documento: { finishedAt: null } })).documento;
+  ok(dz && !dz.finishedAt && dz.reopened === 1, 'el admin cerró y reabrió el documento mientras Pedro contaba');
+  const titulos = [];
+  R.on('console', () => {});
+  await R.exposeFunction('__titulo', (t) => titulos.push(t));
+  await R.evaluate(() => { const d = document.getElementById('dlg'); new MutationObserver(() => { if (d.open) window.__titulo(document.getElementById('dlgTitle').textContent); }).observe(d, { attributes: true, attributeFilter: ['open'] }); });
+  await R.click('#btnFinish'); await R.waitForSelector('#dlg[open]'); await R.click('#dlgActions .primary');
+  for (let i = 0; i < 20 && !titulos.some((t) => /reabierto/i.test(t)); i++) {
+    await R.waitForTimeout(400);
+    if (await R.isVisible('#dlg[open]') && !/reabierto/i.test(await R.textContent('#dlgTitle'))) await R.click('#dlgActions .primary').catch(() => {});
+  }
+  ok(titulos.some((t) => /reabierto/i.test(t)), 'Pedro recibe el aviso "El documento fue reabierto" (vio: ' + titulos.join(' / ') + ')');
+  dz = (await api(A, 'GET', 'documentos.php?id=docfase05')).documento;
+  ok(!dz.finishedAt && dz.counts.p1 === 1, 'el documento sigue abierto y lo contado quedó guardado (p1=' + dz.counts.p1 + ')');
+  await cR.close();
+  ok(errs.length === 0, 'sin errores en la página (incluido el aviso de reapertura) ' + errs.join(' | '));
+
   await b.close(); console.log(fails ? fails + ' FALLA' : '0 FALLA'); process.exit(fails ? 1 : 0);
 })();

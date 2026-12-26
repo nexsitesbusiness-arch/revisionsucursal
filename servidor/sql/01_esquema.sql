@@ -98,3 +98,27 @@ CREATE TRIGGER bitacora_sin_update BEFORE UPDATE ON bitacora FOR EACH ROW
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La bitacora no se puede modificar';
 CREATE TRIGGER bitacora_sin_delete BEFORE DELETE ON bitacora FOR EACH ROW
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La bitacora no se puede borrar';
+
+-- Tablas agregadas en la Fase 1 (también en 03_fase1.sql para bases ya instaladas).
+-- Documentos eliminados: copia completa antes de borrar. Solo inserción para la app (sin UPDATE ni DELETE),
+-- así un borrado por error se recupera sin restaurar toda la base. Las fotos quedan en "evidencias".
+CREATE TABLE IF NOT EXISTS documentos_eliminados (
+  n BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  id VARCHAR(40) NOT NULL,
+  tipo VARCHAR(20) NOT NULL,
+  nombre VARCHAR(200) NOT NULL,
+  sucursal VARCHAR(120) NOT NULL DEFAULT '',
+  estado VARCHAR(20) NOT NULL,
+  datos LONGTEXT NOT NULL,
+  eliminado_por CHAR(32) NULL,
+  eliminado_en_ms BIGINT NOT NULL,
+  INDEX (id), INDEX (eliminado_en_ms)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Límites de uso por usuario (peticiones por minuto, eventos de bitácora por hora).
+CREATE TABLE IF NOT EXISTS limites (
+  clave VARCHAR(80) NOT NULL PRIMARY KEY,
+  n INT NOT NULL DEFAULT 0,
+  hasta BIGINT NOT NULL DEFAULT 0,
+  INDEX (hasta)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

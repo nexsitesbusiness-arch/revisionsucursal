@@ -12,7 +12,8 @@ if (method() === 'GET') {
 }
 if (method() === 'PUT') {
     require_role(['admin']);
-    $in = json_in();
+    frenar('maestro', 30, 60);
+    $in = json_in(30 * 1024 * 1024);
     $items = [];
     foreach (($in['catalogo']['items'] ?? []) as $p) {
         if (!is_array($p)) continue;

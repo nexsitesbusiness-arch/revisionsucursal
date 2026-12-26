@@ -21,6 +21,7 @@ function ajustes_leer(): array {
 if (method() === 'GET') out(['ok' => true, 'ajustes' => ajustes_leer()]);
 if (method() === 'PUT') {
     require_role(['admin']);
+    frenar('ajustes', 30, 60);
     $in = json_in();
     $antes = ajustes_leer();
     $p = $in['ajustes']['pausaMin'] ?? $antes['pausaMin'];

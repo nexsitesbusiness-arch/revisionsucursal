@@ -170,7 +170,8 @@ Menú de usuario → **Bitácora** (administrador y QF), o el botón **Bitácora
 
 - **Con servidor:** las contraseñas se guardan con `password_hash` (bcrypt). Hay bloqueo de 5 minutos tras 5 intentos fallidos desde un mismo equipo (por usuario e IP, así nadie puede bloquear a otra persona desde otro lugar) de 15 minutos para una IP con 20 intentos fallidos en cualquier cuenta y de 15 minutos para una cuenta con 30 fallidos desde cualquier lugar, cierre de sesión tras 30 minutos sin uso, cookie de sesión protegida (HttpOnly, SameSite, Secure) y token CSRF. Los permisos se validan en el servidor: el auxiliar nunca recibe cantidades ni costos, y aprobar exige que todo esté revisado. La bitácora no se puede modificar ni borrar, ni siquiera desde la base de datos (triggers y permisos mínimos); la hora la pone el servidor y la tablet no puede escribir sus hitos ("Servidor: …"). Un documento aprobado no se puede cambiar sin reabrirlo.
 - **Sin servidor:** las contraseñas se cifran con PBKDF2 en el equipo. Sirve para una tablet compartida, pero alguien con conocimientos técnicos y acceso físico a la tablet podría borrar los datos del navegador.
-- En los dos modos hay política de seguridad de contenido (CSP), verificación de integridad (SRI) de las librerías externas y exportaciones a Excel/CSV que neutralizan fórmulas escondidas.
+- En los dos modos hay política de seguridad de contenido (CSP). Las librerías van incluidas en la app (`vendor/`), sin depender de un CDN; solo el lector de fotos se descarga, con verificación de integridad (SRI). Las exportaciones a Excel/CSV neutralizan fórmulas escondidas.
+- Con servidor: quién contó, quién revisó y a qué hora lo registra el servidor. Eliminar un documento deja una copia recuperable. Hay topes de tamaño y frecuencia (ver DEPLOY.md).
 
 ## Vencimiento (lo audita la QF)
 

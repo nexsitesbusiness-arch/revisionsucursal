@@ -8,6 +8,7 @@ RUN docker-php-ext-install pdo_mysql opcache \
  && echo "display_errors = Off" >> /usr/local/etc/php/conf.d/seguridad.ini \
  && echo "log_errors = On" >> /usr/local/etc/php/conf.d/seguridad.ini \
  && echo "session.cookie_httponly = 1" >> /usr/local/etc/php/conf.d/seguridad.ini \
+ && echo "post_max_size = 32M" >> /usr/local/etc/php/conf.d/seguridad.ini \
  && printf "opcache.enable=1\nopcache.validate_timestamps=0\nopcache.memory_consumption=64\n" > /usr/local/etc/php/conf.d/opcache.ini
 
 COPY servidor/apache.conf /etc/apache2/sites-available/000-default.conf

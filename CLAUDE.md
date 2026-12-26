@@ -9,7 +9,7 @@ Antes de cambiar algo, usar las skills **estandares-bastian**, **cambios-sin-rom
 | Parte | Tecnología |
 |---|---|
 | Front-end | HTML + CSS + JavaScript sin framework ni compilación (`index.html`, `app.js`, `styles.css`) |
-| Librerías (CDN con SRI) | xlsx 0.18.5, lz-string 1.5.0; a pedido: mammoth 1.6.0 (Word), pdf.js 3.11.174, tesseract.js 5.1.1 (OCR) |
+| Librerías (incluidas en `vendor/`, ver `vendor/LEEME.md`) | xlsx 0.20.3, lz-string 1.5.0; a pedido: mammoth 1.13.1 (Word), pdf.js 4.10.38 (módulo, `isEvalSupported:false`). Solo tesseract.js 5.1.1 (OCR) viene del CDN, con SRI y rutas exactas en la CSP |
 | Lector de códigos (incluido) | `vendor/zxing/`: zxing-wasm 3.1.5 (ZXing-C++ en WebAssembly). Se carga al abrir la cámara o leer una foto, y el service worker lo guarda para usarlo sin internet. Ver `vendor/zxing/LEEME.md` |
 | Servidor (opcional) | PHP 8.3 + Apache (imagen `php:8.3-apache`), PDO MySQL, OPcache |
 | Base de datos | MySQL 8 (Cloud SQL) o MariaDB 10.6+ en local |
@@ -38,8 +38,8 @@ importar.js       Lee Word, PDF, fotos (OCR), el reporte de inventario (PDF de S
 sw.js             Service worker (funciona sin internet). Subir CACHE ('revision-vN') en cada cambio de archivos estáticos
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
-servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 99_reversa.sql
-servidor/tests/   smoke_api.sh (155 pruebas de la API), navegador_auditoria.js, navegador_fase0.js (pendientes ante error 500/503 y tablet compartida), navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js, navegador_precios.js, navegador_ciego.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js y gs1_codigos.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 03_fase1.sql (documentos_eliminados y limites, para bases ya creadas), 99_reversa.sql
+servidor/tests/   smoke_api.sh (194 pruebas de la API), navegador_librerias.js (librerías y CSP; con `apache_local.sh` prueba la CSP real de apache.conf), navegador_auditoria.js, navegador_fase0.js (pendientes ante error 500/503 y tablet compartida), navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js, navegador_precios.js, navegador_ciego.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js y gs1_codigos.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -56,6 +56,11 @@ servidor/tests/   smoke_api.sh (155 pruebas de la API), navegador_auditoria.js, 
 - **Rareza de PHP:** un objeto JSON vacío `{}` vuelve como lista `[]`. Por eso existen `doc_fix_maps()` (servidor) y `normDoc()` (app) para `counts`, `evid`, `review`, `recount` y `venc`. No quitarlos.
 - **Bitácora:** en la app, todo pasa por `audit(accion, extra)`. En el servidor, `audit_server()`, que pone usuario, IP y equipo; la app no puede falsificarlos. Los hitos (documento creado, conteo cerrado, aprobado con su observación, reabierto, maestro actualizado) los registra el servidor solo, con acción "Servidor: …".
 - **Lo que manda la tablet se limpia:** en `documentos.php`, `limpiar_campos()` revisa cada campo de `CAMPOS_CONTEO`/`CAMPOS_QF` (ids `ID_RE`, números `n_ok`, textos `t_ok`, fechas). Si se agrega un campo nuevo al documento, agregarlo ahí. Una revisión cuenta como hecha solo con decisión válida y observación (`rev_ok()` en lib.php); las muestras solo se agregan.
+- **Autoría desde el servidor (Fase 1):** en `documentos.php`, `tramos_servidor()` pone nombre y hora de la sesión en los tramos (cada uno edita solo los suyos). La clave de un tramo es la hora que mandó la tablet; si se ajustó, la original va en `iniT`, y `mergeLocal()` también une por `iniT || ini`. Cada guardado con cambios de cantidad agrega una entrada a `registro` (`{porId, por, ts, n}`), y de ahí sale `contadoPor` al cerrar. Las revisiones y muestras nuevas llevan `por`/`porId`/`ts` del servidor. Un cierre con `reopened` menor que el del servidor se ignora y la respuesta trae `aviso: 'reabierto'` (la app avisa con `avisoReabierto()`; en un 409 también). La tablet no reenvía `registro` ni `revisionesAnteriores`. En un 409, una revisión solo gana si cambió respecto de `_baseRev`. Al reabrir, lo anterior va a `revisionesAnteriores`. `aproboQuienConto` marca que aprobó alguien que también contó. El auxiliar no recibe `revisionesAnteriores` ni `aproboQuienConto` (`doc_for_user()`).
+- **Fotos de evidencia:** la regla de borrado está en `puede_borrar_foto()` (lib.php) y la usan `evidencia.php` (DELETE) y `evid_servidor()` (PUT: una foto que no se puede borrar vuelve a su producto). Se suben solo con el documento no aprobado (el auxiliar, solo con el conteo abierto). Se borran con el documento abierto, o si son propias y de menos de 1 hora. Tope `MAX_FOTOS_DOC`/`MAX_BYTES_DOC`. Al eliminar un documento, la copia va a `documentos_eliminados` (la app solo hace SELECT/INSERT) y las fotos se conservan.
+- **Topes:** `json_in($max)` (2 MB por defecto; documentos 16 MB, maestro 30 MB). `frenar($que, $max, $seg, $suma)` cuenta por persona en la tabla `limites` y responde 429. La app trata el 429 como un 5xx: conserva y reintenta. Las sesiones sin usuario no se guardan (`DbSession::write`). Sin sesión, el CSRF va en la cookie `REVCSRF` (`csrf_token()`); usar siempre `csrf_token()`, nunca `$_SESSION['csrf']` directo.
+- **Librerías:** nada de scripts de CDN nuevos. Se agregan a `vendor/` y a `vendor/LEEME.md`, y la CSP de `index.html` debe coincidir con la de `apache.conf` y `_headers`. `navegador_librerias.js` revisa que no haya bloqueos ni pedidos a otros sitios.
+- **Indicadores de la bitácora:** sin `desde` ni `doc`, se calculan para hoy (`periodo: 'hoy'`), acotados por `ts_ms` y `n`.
 - **Pistola con una ventana abierta:** `ask()` aparta las lecturas rápidas (6+ dígitos + Enter) a `colaCodigos` y las procesa al cerrar. Un campo que debe recibir códigos lleva `data-scan="ok"`.
 
 ## Reglas de negocio que no son obvias
@@ -96,7 +101,7 @@ servidor/tests/   smoke_api.sh (155 pruebas de la API), navegador_auditoria.js, 
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (155 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (194 pruebas)
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js   # todo el proceso (también con BASE=http://127.0.0.1:8765, sin servidor)
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA

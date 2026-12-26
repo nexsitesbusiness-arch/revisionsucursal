@@ -8,6 +8,7 @@ $u = require_login();
 require_role(['admin']);
 if (method() !== 'POST') fail('Método no permitido.', 405);
 
+frenar('guia', 30, 60);
 $url = trim((string) (json_in()['url'] ?? ''));
 $p = parse_url($url);
 $host = strtolower((string) ($p['host'] ?? ''));

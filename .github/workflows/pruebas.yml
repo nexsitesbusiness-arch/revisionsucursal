@@ -1,0 +1,87 @@
+name: Pruebas
+
+# Corre todas las pruebas automáticas: en cada pull request y antes de publicar la demo (pages.yml la llama).
+# Si una falla, la demo no se publica.
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      # Base de pruebas desechable (solo existe mientras corre este trabajo). La clave es de prueba, no un secreto.
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: raiz_pruebas_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_USER: revision_app
+      DB_PASS: clave_local_pruebas
+      OUT: /tmp/pruebas
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Herramientas (cliente MySQL, PHP con PDO MySQL, reportlab, Playwright)
+        run: |
+          printf '[client]\nuser=root\npassword=raiz_pruebas_ci\nhost=127.0.0.1\nport=3306\n' > ~/.my.cnf
+          php -m | grep -qi pdo_mysql || (sudo apt-get update && sudo apt-get install -y php8.3-mysql)
+          command -v mysql || (sudo apt-get update && sudo apt-get install -y mariadb-client)
+          command -v apache2 || (sudo apt-get update && sudo apt-get install -y apache2)
+          python3 -c "import reportlab, PIL" 2>/dev/null || (sudo apt-get update && sudo apt-get install -y python3-reportlab python3-pil)
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+          php -v | head -1; mysql -e 'SELECT VERSION()'
+      - name: Levantar la app (con servidor en 8780, sin servidor en 8765)
+        run: |
+          mkdir -p "$OUT"
+          bash servidor/tests/reset_db_local.sh
+          nohup php -S 127.0.0.1:8780 -t . > "$OUT/php.log" 2>&1 &
+          nohup python3 -m http.server 8765 --bind 127.0.0.1 > "$OUT/http.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8780/api/estado.php && curl -sf -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+      - name: Pruebas
+        run: |
+          fallas=0
+          corre() { local n=$1; shift; bash servidor/tests/reset_db_local.sh
+            if timeout 900 env "$@" > "$OUT/$n.log" 2>&1; then echo "OK    $n · $(tail -1 "$OUT/$n.log")"
+            else echo "FALLA $n · $(tail -1 "$OUT/$n.log")"; echo "::group::$n"; tail -40 "$OUT/$n.log"; echo "::endgroup::"; fallas=$((fallas+1)); fi; }
+          corre api_smoke BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh
+          corre fase0 BASE=http://127.0.0.1:8780 node servidor/tests/navegador_fase0.js
+          corre completo_servidor BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js
+          corre completo_sin_servidor BASE=http://127.0.0.1:8765 node servidor/tests/navegador_completo.js
+          corre auditoria BASE=http://127.0.0.1:8780 node servidor/tests/navegador_auditoria.js
+          corre ciego_servidor BASE=http://127.0.0.1:8780 node servidor/tests/navegador_ciego.js
+          corre ciego_sin_servidor BASE=http://127.0.0.1:8765 node servidor/tests/navegador_ciego.js
+          corre colores_servidor BASE=http://127.0.0.1:8780 node servidor/tests/navegador_colores.js
+          corre colores_sin_servidor BASE=http://127.0.0.1:8765 node servidor/tests/navegador_colores.js
+          corre precios_servidor BASE=http://127.0.0.1:8780 node servidor/tests/navegador_precios.js
+          corre precios_sin_servidor BASE=http://127.0.0.1:8765 node servidor/tests/navegador_precios.js
+          corre librerias BASE=http://127.0.0.1:8765 OCR=0 node servidor/tests/navegador_librerias.js
+          # Con Apache y servidor/apache.conf: la CSP real en cabecera, con el service worker y la lectura de fotos.
+          bash servidor/tests/apache_local.sh
+          corre librerias_apache BASE=http://localhost:8798 node servidor/tests/navegador_librerias.js
+          corre guia X=1 node servidor/tests/navegador_guia.js
+          corre simulacion X=1 node servidor/tests/simulacion_inventario.js
+          corre gs1 X=1 node servidor/tests/gs1_codigos.js
+          corre ar_matematica X=1 node servidor/tests/ar_matematica.js
+          echo "Pruebas con falla: $fallas"
+          [ "$fallas" -eq 0 ]
+      - name: Registros (si algo falló)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registros-pruebas
+          path: /tmp/pruebas/*.log
+          retention-days: 7

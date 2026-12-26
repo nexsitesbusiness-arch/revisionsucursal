@@ -30,6 +30,7 @@ function claves_maestro(): array {
 }
 const MAX_FUERA_MAESTRO = 5000; // productos fuera del maestro (códigos desconocidos, nombres) que pueden guardar color
 if (method() === 'POST') {
+    frenar('colores', 120, 60);
     $nuevos = json_in()['nuevos'] ?? null;
     if (!is_array($nuevos) || ($nuevos && array_is_list($nuevos)) || count($nuevos) > 2000) fail('Lista de colores no válida.');
     $maestro = claves_maestro();

@@ -19,6 +19,7 @@ if ($m === 'GET') {
     $rows = q('SELECT id, usuario, nombre, rol, sucursal FROM usuarios WHERE activo = 1 ORDER BY nombre')->fetchAll();
     out(['ok' => true, 'usuarios' => $rows]);
 }
+if ($m !== 'GET') frenar('usuarios', 60, 60);
 $in = json_in();
 if ($m === 'POST') {
     [$nombre, $usuario, $rol, $sucursal] = valid_user($in, $ROLES);

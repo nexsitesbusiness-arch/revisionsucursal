@@ -3,19 +3,31 @@
 (function (global) {
   'use strict';
 
+  // Word, PDF y Excel se leen con librerías incluidas en la app (vendor/, ver vendor/LEEME.md): no dependen de un CDN.
+  // Solo el lector de fotos (tesseract, ~15 MB con su idioma) se descarga del CDN, con huella SRI y ruta exacta en la CSP.
   const LIBS = {
-    mammoth: 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js',
-    pdfjs: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-    pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+    mammoth: 'vendor/mammoth/mammoth.browser.min.js',
+    pdfjs: 'vendor/pdfjs/pdf.min.mjs',
+    pdfWorker: 'vendor/pdfjs/pdf.worker.min.mjs',
     tesseract: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
   };
   const loaded = {};
-  // Huella (SRI) de cada librería: si el CDN entregara un archivo alterado, el navegador no lo ejecuta.
+  // Huella (SRI) de lo que viene de afuera: si el CDN entregara un archivo alterado, el navegador no lo ejecuta.
   const SRI = {
-    [LIBS.mammoth]: 'sha384-nFoSjZIoH3CCp8W639jJyQkuPHinJ2NHe7on1xvlUA7SuGfJAfvMldrsoAVm6ECz',
-    [LIBS.pdfjs]: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e',
     [LIBS.tesseract]: 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F',
   };
+  // pdf.js 4 es un módulo: se importa una vez y se usa sin evaluar código (isEvalSupported: false).
+  let pdfMod = null;
+  async function pdfjsLib() {
+    if (!pdfMod) {
+      pdfMod = import(new URL(LIBS.pdfjs, document.baseURI).href).then((m) => {
+        m.GlobalWorkerOptions.workerSrc = new URL(LIBS.pdfWorker, document.baseURI).href;
+        return m;
+      }).catch((e) => { pdfMod = null; throw new Error('No se pudo cargar el lector de PDF. Recarga la página.'); });
+    }
+    return pdfMod;
+  }
+  const abrirPdf = async (file) => (await pdfjsLib()).getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
   function loadScript(url) {
     if (!loaded[url]) {
       loaded[url] = new Promise((resolve, reject) => {
@@ -46,10 +58,7 @@
   // ---------- PDF ----------
   // Por página (lista de páginas, cada una con sus filas): para documentos que traen una copia repetida (guía "cedible").
   async function fromPdfPages(file) {
-    await loadScript(LIBS.pdfjs);
-    const pdfjs = global.pdfjsLib;
-    pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
-    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const pdf = await abrirPdf(file);
     const pages = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
@@ -68,10 +77,7 @@
     return pages;
   }
   async function fromPdf(file) {
-    await loadScript(LIBS.pdfjs);
-    const pdfjs = global.pdfjsLib;
-    pdfjs.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker;
-    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const pdf = await abrirPdf(file);
     const lines = [];
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);

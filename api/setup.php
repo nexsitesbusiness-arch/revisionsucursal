@@ -21,4 +21,4 @@ $_SESSION['uid'] = $id;
 $u = me(true);
 audit_server('Configuró la app y creó el administrador', ['detalle' => $usuario]);
 audit_server('Inicio de sesión');
-out(['ok' => true, 'usuario' => user_public($u), 'csrf' => $_SESSION['csrf']]);
+out(['ok' => true, 'usuario' => user_public($u), 'csrf' => csrf_token()]);
