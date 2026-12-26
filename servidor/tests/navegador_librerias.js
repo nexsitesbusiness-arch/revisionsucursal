@@ -12,6 +12,9 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   const P = await (await b.newContext()).newPage();
   P.on('pageerror', (e) => errs.push(e.message));
   P.on('request', (r) => { if (/cdnjs\.cloudflare\.com/.test(r.url())) return; const u = new URL(r.url()); if (!/^(data|blob):/.test(r.url()) && u.origin !== new URL(BASE).origin) ext.add(u.origin + u.pathname.replace(/[^/]*$/, '')); });
+  // Los archivos de muestra salen del repositorio (la demo publicada no incluye ejemplos/).
+  const raiz = require('path').resolve(__dirname, '../..');
+  await P.context().route('**/ejemplos/*', (rt) => rt.fulfill({ status: 200, body: require('fs').readFileSync(raiz + '/ejemplos/' + decodeURIComponent(new URL(rt.request().url()).pathname.split('/').pop())) }));
   await P.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); });
   await P.goto(BASE + '/'); await P.waitForSelector('#view-login:not([hidden])');
   // Con el service worker activo (así se usa en las tablets): los pedidos a otros sitios pasan por él y por la CSP.
