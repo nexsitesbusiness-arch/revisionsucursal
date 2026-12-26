@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Levanta Apache con servidor/apache.conf (las mismas cabeceras y CSP que en Cloud Run), solo con los archivos de la app,
 # en http://localhost:8798. Sirve para probar la CSP real:  BASE=http://localhost:8798 node servidor/tests/navegador_librerias.js
-# Uso: bash servidor/tests/apache_local.sh [start|stop]   (necesita apache2 con mod_headers y mod_remoteip)
+# Uso: bash servidor/tests/apache_local.sh [start|stop]   (necesita apache2 con mod_headers, mod_remoteip y mod_deflate)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 D=${APACHE_PRUEBA:-/var/tmp/apache-prueba}
@@ -26,6 +26,9 @@ LoadModule mime_module $M/mod_mime.so
 LoadModule headers_module $M/mod_headers.so
 LoadModule dir_module $M/mod_dir.so
 LoadModule remoteip_module $M/mod_remoteip.so
+LoadModule filter_module $M/mod_filter.so
+LoadModule deflate_module $M/mod_deflate.so
+LoadModule setenvif_module $M/mod_setenvif.so
 TypesConfig /etc/mime.types
 DirectoryIndex index.html
 User $USUARIO

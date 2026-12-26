@@ -3,7 +3,7 @@
 FROM mirror.gcr.io/library/php:8.3-apache
 
 RUN docker-php-ext-install pdo_mysql opcache \
- && a2enmod headers rewrite remoteip \
+ && a2enmod headers rewrite remoteip deflate \
  && echo "expose_php = Off" > /usr/local/etc/php/conf.d/seguridad.ini \
  && echo "display_errors = Off" >> /usr/local/etc/php/conf.d/seguridad.ini \
  && echo "log_errors = On" >> /usr/local/etc/php/conf.d/seguridad.ini \
@@ -16,8 +16,10 @@ RUN sed -i 's/^ServerTokens .*/ServerTokens Prod/; s/^ServerSignature .*/ServerS
  && sed -i 's/Listen 80/Listen ${PORT}/' /etc/apache2/ports.conf
 
 WORKDIR /var/www/app
-COPY . /var/www/app
-RUN rm -rf .git .github servidor/tests && chown -R www-data:www-data /var/www/app
+# Solo los archivos de la app (ver .dockerignore, que es una lista de lo permitido). Quedan de root y solo lectura
+# para Apache (www-data): la app no escribe en disco (sesiones y fotos van a la base).
+COPY --chown=root:root . /var/www/app
+RUN chmod -R a+rX,go-w /var/www/app
 
 ENV PORT=8080
 EXPOSE 8080

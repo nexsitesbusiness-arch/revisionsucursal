@@ -96,6 +96,7 @@ DROP TRIGGER IF EXISTS bitacora_sin_update;
 DROP TRIGGER IF EXISTS bitacora_sin_delete;
 CREATE TRIGGER bitacora_sin_update BEFORE UPDATE ON bitacora FOR EACH ROW
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La bitacora no se puede modificar';
+-- (Desde la Fase 2, bitacora_sin_delete se reemplaza en 04_fase2.sql: permite borrar solo tramos archivados.)
 CREATE TRIGGER bitacora_sin_delete BEFORE DELETE ON bitacora FOR EACH ROW
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La bitacora no se puede borrar';
 

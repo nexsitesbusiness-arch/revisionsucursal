@@ -9,6 +9,8 @@ ini_set('display_errors', '0');
 error_reporting(E_ALL);
 
 const IDLE_SECONDS = 1800;          // cierre de sesión tras 30 min sin uso
+const MAX_SESION_SECONDS = 14 * 3600; // y a las 14 horas de haber entrado, aunque se use (un turno largo)
+const MIN_CLAVE = 8;
 const MAX_INTENTOS = 5;             // intentos fallidos antes de bloquear
 const BLOQUEO_MS = 5 * 60 * 1000;   // bloqueo de 5 minutos
 const VENTANA_MS = 15 * 60 * 1000;  // los intentos fallidos se cuentan dentro de 15 minutos
@@ -34,6 +36,7 @@ function is_https(): bool {
     return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 }
 function out($data, int $code = 200): never {
+    $GLOBALS['__respondio'] = true;
     http_response_code($code);
     echo json_encode($data, JSON_UNESCAPED_UNICODE);
     exit;
@@ -72,10 +75,16 @@ function str_limit($v, int $n): ?string {
 }
 
 // Errores inesperados: al cliente un mensaje genérico; el detalle va al log del servidor.
+// Cada error lleva un número de referencia (ref) que la persona puede informar; en el log va con quién, qué y dónde.
 set_exception_handler(function (Throwable $e) {
-    error_log('[revision] ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    $ref = substr(rand_id(6), 0, 10);
+    $uid = (session_status() === PHP_SESSION_ACTIVE ? ($_SESSION['uid'] ?? '') : '') ?: '-';
+    error_log("[revision] ref=$ref usuario=$uid " . ($_SERVER['REQUEST_METHOD'] ?? '-') . ' ' . substr((string) ($_SERVER['REQUEST_URI'] ?? '-'), 0, 200)
+        . ' · ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    // Si ya se respondió (el error vino después, p. ej. al guardar la sesión), no se agrega un segundo JSON.
+    if (!empty($GLOBALS['__respondio'])) return;
     if (!headers_sent()) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); }
-    echo json_encode(['ok' => false, 'error' => 'Ocurrió un error en el servidor. Intenta de nuevo.']);
+    echo json_encode(['ok' => false, 'error' => "Ocurrió un error en el servidor. Intenta de nuevo. (Referencia: $ref)", 'ref' => $ref]);
 });
 
 // ---------- Base de datos ----------
@@ -91,7 +100,8 @@ function db(): PDO {
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
-    $pdo->exec("SET time_zone = '-03:00'");
+    // Hora de Chile continental con su horario de verano/invierno (antes era fija en -03:00).
+    $pdo->exec("SET time_zone = '" . (new DateTime('now', new DateTimeZone('America/Santiago')))->format('P') . "'");
     return $pdo;
 }
 function q(string $sql, array $p = []): PDOStatement { $st = db()->prepare($sql); $st->execute($p); return $st; }
@@ -99,7 +109,9 @@ function q(string $sql, array $p = []): PDOStatement { $st = db()->prepare($sql)
 // ---------- Sesión guardada en la base ----------
 // Solo se guardan en la base las sesiones con alguien adentro. Una visita sin entrar no deja fila
 // (así nadie llena la tabla con peticiones anónimas); su token CSRF va en la cookie REVCSRF (ver csrf_token()).
-class DbSession implements SessionHandlerInterface {
+// validateId: con use_strict_mode, un identificador que no existe en la base (p. ej. uno elegido por un atacante)
+// se reemplaza por uno nuevo.
+class DbSession implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface {
     private array $habia = [];
     public function open($path, $name): bool { return true; }
     public function close(): bool { return true; }
@@ -116,6 +128,8 @@ class DbSession implements SessionHandlerInterface {
         q('INSERT INTO sesiones (id, datos, actualizado) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE datos = VALUES(datos), actualizado = VALUES(actualizado)', [$id, $data, time()]);
         return true;
     }
+    public function validateId($id): bool { return (bool) q('SELECT 1 FROM sesiones WHERE id = ?', [$id])->fetch(); }
+    public function updateTimestamp($id, $data): bool { return $this->write($id, $data); }
     public function destroy($id): bool { q('DELETE FROM sesiones WHERE id = ?', [$id]); return true; }
     public function gc($max): int|false { return q('DELETE FROM sesiones WHERE actualizado < ?', [time() - IDLE_SECONDS * 2])->rowCount(); }
 }
@@ -127,12 +141,16 @@ function start_session(): void {
     ini_set('session.gc_probability', '1');
     ini_set('session.gc_divisor', '100');
     session_start();
-    // Cierre por inactividad, validado en el servidor.
-    if (!empty($_SESSION['uid']) && time() - ($_SESSION['ultimo'] ?? 0) > IDLE_SECONDS) {
-        $u = $_SESSION['uid'];
-        $_SESSION = [];
-        session_regenerate_id(true);
-        audit_server('Sesión cerrada por inactividad', ['usuario_id' => $u]);
+    // Cierre por inactividad y vencimiento absoluto (aunque se use sin parar), validados en el servidor.
+    if (!empty($_SESSION['uid'])) {
+        $inactiva = time() - ($_SESSION['ultimo'] ?? 0) > IDLE_SECONDS;
+        $vencida = time() - ($_SESSION['inicio'] ?? time()) > MAX_SESION_SECONDS;
+        if ($inactiva || $vencida) {
+            $u = $_SESSION['uid'];
+            $_SESSION = [];
+            session_regenerate_id(true);
+            audit_server($inactiva ? 'Sesión cerrada por inactividad' : 'Sesión vencida (máximo de horas)', ['usuario_id' => $u]);
+        } else $_SESSION['inicio'] ??= time();
     }
     $_SESSION['ultimo'] = time();
     if (!empty($_SESSION['uid']) && empty($_SESSION['csrf'])) $_SESSION['csrf'] = rand_id(32);
@@ -236,10 +254,19 @@ function same_branch(string $a, string $b): bool {
 // ---------- Contraseñas ----------
 function pass_problem(string $p, string $usuario = ''): string {
     $common = ['123456', '1234567', '12345678', '123456789', '111111', '000000', 'password', 'contraseña', 'contrasena', 'qwerty', 'abc123', 'admin', 'admin123', 'farmacia', 'sucursal'];
-    if (mb_strlen($p) < 6) return 'La contraseña debe tener al menos 6 caracteres.';
+    if (mb_strlen($p) < MIN_CLAVE) return 'La contraseña debe tener al menos ' . MIN_CLAVE . ' caracteres.';
+    if (strlen($p) > 200) return 'La contraseña es demasiado larga (máximo 200 caracteres).';
     if (in_array(mb_strtolower($p), $common, true) || ($usuario !== '' && str_contains(mb_strtolower($p), mb_strtolower($usuario)))) return 'Esa contraseña es muy fácil de adivinar. Usa otra.';
     return '';
 }
+
+// Hash de contraseña: Argon2id si PHP lo trae (la imagen php:8.3-apache sí); si no, bcrypt con coste 12.
+// Parámetros recomendados por OWASP (19 MiB, 2 pasadas): con los de PHP (64 MiB) unos pocos inicios de sesión a la vez
+// agotarían la memoria de una instancia de Cloud Run. Las contraseñas antiguas se rehacen solas al entrar (login.php).
+const ARGON2_OPC = ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1];
+function clave_algo(): array { return defined('PASSWORD_ARGON2ID') ? [PASSWORD_ARGON2ID, ARGON2_OPC] : [PASSWORD_BCRYPT, ['cost' => 12]]; }
+function hash_clave(string $p): string { [$a, $o] = clave_algo(); return password_hash($p, $a, $o); }
+function clave_rehacer(string $h): bool { [$a, $o] = clave_algo(); return password_needs_rehash($h, $a, $o); }
 
 // ---------- Bitácora (solo inserción, encadenada) ----------
 const AUDIT_FIELDS = ['n', 'ts_ms', 'usuario_id', 'usuario', 'nombre', 'rol', 'accion', 'doc_id', 'doc', 'sucursal', 'producto', 'sku', 'detalle', 'duracion_seg', 'resultado', 'equipo', 'ip'];
@@ -262,9 +289,90 @@ function equipo(): string {
     $br = preg_match('/Edg\//', $ua) ? 'Edge' : (preg_match('/Chrome\//', $ua) ? 'Chrome' : (preg_match('/Safari\//', $ua) ? 'Safari' : (preg_match('/Firefox\//', $ua) ? 'Firefox' : 'Navegador')));
     return "$os · $br";
 }
+// ---------- Cadena de la bitácora: tramos archivados, verificación y sellos ----------
+// Dónde parte la cadena: después del último tramo archivado (servidor/depurar.php), enlazada con su hash final.
+// Los tramos deben ir seguidos desde el registro 1 y cada uno enlazar con el anterior.
+function bitacora_inicio(): array {
+    $n = 1; $prev = ''; $fil = 0; $k = 0;
+    foreach (q('SELECT desde_n, hasta_n, hash_anterior, hash_fin, filas FROM bitacora_tramos ORDER BY desde_n')->fetchAll() as $t) {
+        if ((int) $t['desde_n'] !== $n || $t['hash_anterior'] !== $prev) return ['n' => $n, 'prev' => $prev, 'archivados' => $fil, 'tramos' => $k, 'error' => 'los tramos archivados no calzan entre sí (falta o sobra un tramo)'];
+        $n = (int) $t['hasta_n'] + 1; $prev = $t['hash_fin']; $fil += (int) $t['filas']; $k++;
+    }
+    return ['n' => $n, 'prev' => $prev, 'archivados' => $fil, 'tramos' => $k];
+}
+// Revisa la cadena por partes (hasta $max registros por llamada, sin cargarla entera en memoria).
+// $desde: último número ya revisado en una llamada anterior (0 = empezar). Devuelve 'siguiente' si quedan registros.
+function bitacora_verificar(int $desde = 0, int $max = 200000): array {
+    $ini = bitacora_inicio();
+    if (!empty($ini['error'])) return ['integra' => false, 'total' => $ini['archivados'], 'motivo' => $ini['error']];
+    if ($desde <= $ini['n'] - 1) $desde = 0;   // lo ya revisado quedó archivado: se parte desde el tramo
+    if ($desde === 0) { $esperado = $ini['n']; $prev = $ini['prev']; }
+    else {
+        $r = q('SELECT hash FROM bitacora WHERE n = ?', [$desde])->fetch();
+        if (!$r) return ['integra' => false, 'total' => $desde, 'motivo' => 'falta un registro'];
+        $esperado = $desde + 1; $prev = $r['hash'];
+    }
+    db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+    $st = q('SELECT ' . implode(', ', AUDIT_FIELDS) . ', hash_anterior, hash FROM bitacora WHERE n >= ? ORDER BY n ASC LIMIT ' . ($max + 1), [$esperado]);
+    $bad = null; $vistos = 0; $mas = false;
+    while ($r = $st->fetch()) {
+        if ($vistos === $max) { $mas = true; break; }
+        if ((int) $r['n'] !== $esperado) { $bad = ['motivo' => 'falta un registro', 'ts' => (int) $r['ts_ms']]; break; }
+        if ($r['hash_anterior'] !== $prev || hash('sha256', $prev . audit_canon($r)) !== $r['hash']) { $bad = ['motivo' => 'el registro fue modificado', 'ts' => (int) $r['ts_ms']]; break; }
+        $prev = $r['hash']; $esperado++; $vistos++;
+    }
+    $st->closeCursor();
+    db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+    $total = $esperado - 1;
+    $res = ['integra' => !$bad, 'total' => $total, 'archivados' => $ini['archivados'], 'tramos' => $ini['tramos']];
+    if ($bad) return $res + $bad;
+    if ($mas) $res['siguiente'] = $total;
+    return $res;
+}
+// Sello: el último número y su hash. Guardado afuera (Cloud Storage con retención bloqueada, o una copia que guarde
+// la empresa), permite detectar que se borraron los últimos registros o que se reescribió la cadena con acceso a la base.
+function sello_actual(): array {
+    $r = q('SELECT n, hash, ts_ms FROM bitacora ORDER BY n DESC LIMIT 1')->fetch();
+    return ['sistema' => 'revision-sucursal', 'formato' => 1, 'n' => $r ? (int) $r['n'] : 0, 'hash' => $r ? $r['hash'] : '',
+        'ts' => $r ? (int) $r['ts_ms'] : 0, 'selladoEn' => now_ms()];
+}
+// Compara un sello guardado afuera con la bitácora actual.
+function verificar_sello($s, array $ini, int $ultimo): array {
+    $n = is_array($s) && is_numeric($s['n'] ?? null) ? (int) $s['n'] : 0;
+    $h = is_array($s) && is_string($s['hash'] ?? null) ? strtolower($s['hash']) : '';
+    $r = ['n' => $n, 'selladoEn' => is_array($s) && is_numeric($s['selladoEn'] ?? null) ? (int) $s['selladoEn'] : null];
+    if ($n < 1 || !preg_match('/^[a-f0-9]{64}$/', $h)) return $r + ['ok' => false, 'motivo' => 'el sello no es válido'];
+    if ($n > $ultimo) return $r + ['ok' => false, 'motivo' => "el sello dice que había al menos $n registros y la bitácora llega a $ultimo: se borraron los últimos"];
+    if ($n < $ini['n']) {
+        $t = q('SELECT hash_fin FROM bitacora_tramos WHERE hasta_n = ?', [$n])->fetch();
+        if (!$t) return $r + ['ok' => null, 'motivo' => 'el registro está en un tramo archivado: se revisa con el archivo de ese tramo'];
+        return $r + ($t['hash_fin'] === $h ? ['ok' => true] : ['ok' => false, 'motivo' => "el tramo archivado que termina en $n no coincide con el sello"]);
+    }
+    $x = q('SELECT hash FROM bitacora WHERE n = ?', [$n])->fetch();
+    if (!$x) return $r + ['ok' => false, 'motivo' => "falta el registro $n"];
+    return $r + ($x['hash'] === $h ? ['ok' => true] : ['ok' => false, 'motivo' => "el registro $n no coincide con el sello: la bitácora fue reescrita"]);
+}
+// Sube un sello a Cloud Storage con la cuenta de servicio de Cloud Run (servidor de metadatos). No sobrescribe
+// (ifGenerationMatch=0): con la retención bloqueada del bucket, nadie puede borrarlo ni cambiarlo antes del plazo.
+function subir_gcs(string $bucket, string $nombre, string $contenido, string $tipo = 'application/json'): array {
+    $meta = getenv('SELLO_META_URL') ?: 'http://metadata.google.internal';
+    $gcs = getenv('SELLO_GCS_URL') ?: 'https://storage.googleapis.com';
+    $tok = @file_get_contents($meta . '/computeMetadata/v1/instance/service-accounts/default/token',
+        false, stream_context_create(['http' => ['header' => "Metadata-Flavor: Google\r\n", 'timeout' => 5]]));
+    $tok = $tok ? (json_decode($tok, true)['access_token'] ?? '') : '';
+    if ($tok === '') return ['ok' => false, 'error' => 'sin credencial de la cuenta de servicio'];
+    $url = $gcs . '/upload/storage/v1/b/' . rawurlencode($bucket) . '/o?uploadType=media&ifGenerationMatch=0&name=' . rawurlencode($nombre);
+    $res = @file_get_contents($url, false, stream_context_create(['http' => ['method' => 'POST', 'timeout' => 20, 'ignore_errors' => true,
+        'header' => "Authorization: Bearer $tok\r\nContent-Type: $tipo\r\n", 'content' => $contenido]]));
+    $code = 0;
+    foreach ($http_response_header ?? [] as $h) if (preg_match('#^HTTP/\S+ (\d{3})#', $h, $m)) $code = (int) $m[1];
+    return $code === 200 ? ['ok' => true] : ['ok' => false, 'error' => "Cloud Storage respondió $code"];
+}
+
 // Inserta un registro. Quién y desde dónde lo decide el servidor, no el cliente.
 function audit_server(string $accion, array $e = []): void {
-    $u = me();
+    // 'anonimo': no se atribuye a la sesión abierta (p. ej. un intento de entrar con otra cuenta desde una sesión abierta).
+    $u = empty($e['anonimo']) ? me() : null;
     $uid = $e['usuario_id'] ?? ($u['id'] ?? null);
     if ($uid && !$u) $u = q('SELECT id, usuario, nombre, rol FROM usuarios WHERE id = ?', [$uid])->fetch() ?: null;
     $row = [

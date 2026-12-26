@@ -30,8 +30,8 @@ jobs:
       DB_PASS: clave_local_pruebas
       OUT: /tmp/pruebas
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Herramientas (cliente MySQL, PHP con PDO MySQL, reportlab, Playwright)
@@ -58,6 +58,8 @@ jobs:
             if timeout 900 env "$@" > "$OUT/$n.log" 2>&1; then echo "OK    $n · $(tail -1 "$OUT/$n.log")"
             else echo "FALLA $n · $(tail -1 "$OUT/$n.log")"; echo "::group::$n"; tail -40 "$OUT/$n.log"; echo "::endgroup::"; fallas=$((fallas+1)); fi; }
           corre api_smoke BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh
+          corre contingencia BASE=http://127.0.0.1:8780 LOCAL=http://127.0.0.1:8765 node servidor/tests/navegador_contingencia.js
+          corre sello_depurar BASE=http://127.0.0.1:8780 DBA="DB_HOST=127.0.0.1 DB_USER=root DB_PASS=raiz_pruebas_ci" bash servidor/tests/prueba_sello_depurar.sh
           corre fase0 BASE=http://127.0.0.1:8780 node servidor/tests/navegador_fase0.js
           corre completo_servidor BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js
           corre completo_sin_servidor BASE=http://127.0.0.1:8765 node servidor/tests/navegador_completo.js
@@ -80,7 +82,7 @@ jobs:
           [ "$fallas" -eq 0 ]
       - name: Registros (si algo falló)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: registros-pruebas
           path: /tmp/pruebas/*.log

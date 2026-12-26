@@ -1,6 +1,24 @@
-.git
-.github
-node_modules
-docs/capturas
-servidor/tests
-*.log
+# Lista de lo que SÍ entra a la imagen (todo lo demás queda fuera). Así, un archivo dejado por error en la carpeta
+# (un maestro o un reporte real, un respaldo) nunca queda publicado. Si se agrega un archivo a la app, sumarlo aquí.
+*
+!index.html
+!styles.css
+!app.js
+!mapa.js
+!mapa-worker.js
+!ar.js
+!gs1.js
+!importar.js
+!bitacora.js
+!desplegable.js
+!sw.js
+!manifest.webmanifest
+!icons
+!vendor
+!ejemplo-pedido.csv
+!api
+!servidor/lib.php
+!servidor/depurar.php
+!servidor/apache.conf
+vendor/LEEME.md
+vendor/*/LEEME.md

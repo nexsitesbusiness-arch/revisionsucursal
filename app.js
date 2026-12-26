@@ -2,10 +2,16 @@
  * - La central carga el pedido (producto, código, lote, precio, cantidad).
  * - La sucursal cuenta a ciegas (sin ver la cantidad enviada), buscando o escaneando.
  * - Al terminar se muestran las diferencias: contado vs. lo que debería ser.
- * Todo se guarda en el navegador (localStorage); no hay servidor.
+ * Con servidor (api/), los datos viven allá; sin servidor (demo), en el navegador.
  */
 (function () {
   'use strict';
+  // La app no se muestra dentro de un marco de otro sitio (clickjacking). Con servidor lo impide la cabecera
+  // frame-ancestors; GitHub Pages no permite cabeceras, así que aquí se corta también desde la página.
+  if (window.top !== window.self) {
+    document.documentElement.innerHTML = '<body style="font:16px sans-serif;padding:24px">Esta app no se puede abrir dentro de otra página. <a href="' + location.href.replace(/"/g, '%22') + '" target="_top" rel="noopener">Abrirla aparte</a></body>';
+    return;
+  }
 
   const STORE_KEY = 'revision-pedidos-v1';
   const $ = (sel) => document.querySelector(sel);
@@ -400,7 +406,7 @@
   const role = () => (me ? (me.rol === 'sucursal' ? 'auxiliar' : me.rol) : null);
   const isAdmin = () => role() === 'admin';
   const isStaff = () => role() === 'admin' || role() === 'qf';
-  const views = ['login', 'home', 'load', 'order', 'count', 'results', 'users', 'catalog', 'inv', 'log', 'precio'];
+  const views = ['login', 'home', 'load', 'order', 'count', 'results', 'users', 'catalog', 'inv', 'log', 'precio', 'conting'];
   function show(view, title) {
     const prev = views.find((v) => !$('#view-' + v).hidden);
     if (prev !== view || (viewTimer && current && viewTimer.docId !== current.id)) {
@@ -410,7 +416,7 @@
     views.forEach((v) => { $('#view-' + v).hidden = v !== view; });
     $('#title').textContent = title || '';
     if (view !== 'count') { stopScanner(); cerrarMapa(); }
-    if (view !== 'precio') cerrarCamPrecio();
+    if (camPrecio && camPrecio.cfg.vista !== view) cerrarCamPrecio();
     window.scrollTo(0, 0);
     // Historial: el botón atrás del navegador (o el gesto de Android) vuelve a la pantalla anterior,
     // y al recargar se vuelve a la misma pantalla.
@@ -1227,6 +1233,7 @@
       put: (id, blob) => run('readwrite', (st) => st.put(blob, id)),
       get: (id) => run('readonly', (st) => st.get(id)),
       del: (id) => run('readwrite', (st) => st.delete(id)).catch(() => {}),
+      clear: () => run('readwrite', (st) => st.clear()).catch(() => {}),
     };
   })();
   const photoUrls = new Map();
@@ -1283,7 +1290,7 @@
     const p = ask({ title: titulo,
       html: `<p class="small muted">Deja registro de lo que viste: motivo, una nota y fotos.</p>
         <label>Motivo<select name="motivo"><option value="">Sin motivo</option>${MOTIVOS.map((m) => `<option ${m === ev.motivo ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
-        <label>Nota<textarea name="nota" rows="2" placeholder="Ej: caja aplastada, 3 unidades rotas">${esc(ev.nota)}</textarea></label>
+        <label>Nota<textarea name="nota" rows="2" maxlength="1000" placeholder="Ej: caja aplastada, 3 unidades rotas">${esc(ev.nota)}</textarea></label>
         <div class="thumbs edit" id="evPhotos"></div>
         <div class="actions">
           <label class="btn sm" tabindex="0" role="button">${ic('camera')} Tomar foto<input type="file" accept="image/*" capture="environment" hidden id="evCam"></label>
@@ -1768,7 +1775,7 @@
 
   $('#btnAddExtra').onclick = async () => {
     const r = await ask({ title: esCiego() ? 'Agregar producto a mano' : 'Producto que no está en la lista',
-      html: `<label>Producto<input name="producto"></label>
+      html: `<label>Producto<input name="producto" maxlength="255"></label>
         <label>Código de barras<input name="codigo" inputmode="numeric" data-scan="ok"></label>
         <label>Lote<input name="lote"></label>
         <label>Cantidad<input name="cantidad" type="number" min="1" value="1"></label>`,
@@ -1841,7 +1848,7 @@
         html: `<p class="mono">${esc(raw)}</p>${cat ? `<p>Según el maestro es <b>${esc(cat.nombre)}</b> (material <span class="mono">${esc(cat.sku)}</span>).</p>` : ''}
           ${scannedLote ? `<p>Lote leído: <b class="mono">${esc(scannedLote)}</b></p>` : ''}
           <p>${!isStaff() ? 'Si el producto está aquí, agrégalo para contarlo.' : current.tipo === 'inventario' ? 'Si el producto está en la sucursal, regístralo como sobrante.' : 'Si llegó en la cubeta, regístralo como sobrante.'}</p>
-          <label>Nombre del producto<input name="producto" placeholder="Ej: Ibuprofeno 400mg" value="${esc(cat ? cat.nombre : '')}"></label>`,
+          <label>Nombre del producto<input name="producto" maxlength="255" placeholder="Ej: Ibuprofeno 400mg" value="${esc(cat ? cat.nombre : '')}"></label>`,
         buttons: [{ label: 'Ignorar', value: '' }, { label: isStaff() ? 'Registrar sobrante' : 'Agregar y contar', value: 'ok', cls: 'primary' }] });
       if (r.value === 'ok') {
         addExtra({ codigo: cat && cat.ean ? cat.ean : (gs1 ? gs1.gtin : raw), sku: cat ? cat.sku : '', producto: r.fields.producto.trim() || 'Producto sin nombre (' + raw + ')',
@@ -1949,7 +1956,8 @@
   let pistola = { buf: '', t: 0 };
   document.addEventListener('keydown', (e) => {
     const enPrecio = !$('#view-precio').hidden && !$('#dlg').open;
-    if (!enPrecio && ($('#view-count').hidden || !current || current.finishedAt || $('#dlg').open)) return;
+    const enConting = !$('#view-conting').hidden && !$('#dlg').open;
+    if (!enPrecio && !enConting && ($('#view-count').hidden || !current || current.finishedAt || $('#dlg').open)) return;
     const el = e.target;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return; // ahí lo maneja cada campo
     const ahora = e.timeStamp; // hora en que se presionó la tecla (no cuando la app alcanzó a procesarla)
@@ -1957,7 +1965,7 @@
     pistola.t = ahora;
     if (e.key === 'Enter') {
       const v = pistola.buf; pistola.buf = '';
-      if (v.length >= 6 && /\d{6,}/.test(v)) { e.preventDefault(); if (enPrecio) consultarCodigo(v); else handleCode(v, { enCola: true }); }
+      if (v.length >= 6 && /\d{6,}/.test(v)) { e.preventDefault(); if (enConting) contLeer(v); else if (enPrecio) consultarCodigo(v); else handleCode(v, { enCola: true }); }
       return;
     }
     if (e.key.length === 1) pistola.buf += e.key;
@@ -2808,7 +2816,7 @@
             <span><b>Corregir la cantidad</b><small>Al recontar, la cantidad real es:</small>
             <input class="choice-qty" name="cantidad" type="number" inputmode="numeric" min="0" placeholder="Cantidad" value="${pre.decision === 'corregida' && pre.cantidad != null ? esc(pre.cantidad) : ''}"></span></label>
         </div>
-        <label>Observación<textarea name="obs" rows="2" placeholder="Ej: 2 cajas estaban en bodega; producto vencido apartado">${esc(pre.obs || '')}</textarea></label>
+        <label>Observación<textarea name="obs" rows="2" maxlength="1000" placeholder="Ej: 2 cajas estaban en bodega; producto vencido apartado">${esc(pre.obs || '')}</textarea></label>
         <p class="rev-timer" id="revTimer">Revisando desde hace 0 s</p>`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar revisión', value: 'ok', cls: 'primary' }] });
     const tick = setInterval(() => { const el = $('#revTimer'); if (el) el.textContent = 'Revisando desde hace ' + fmtSecs(Math.round((Date.now() - t0) / 1000)); }, 1000);
@@ -3078,10 +3086,10 @@
   function saveUsers() { localStorage.setItem(USERS_KEY, JSON.stringify(users)); }
   const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
   const randHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  // Contraseñas: mínimo 6 caracteres y no de las más comunes.
+  // Contraseñas: mínimo 8 caracteres y no de las más comunes.
   const COMMON = ['123456', '1234567', '12345678', '123456789', '111111', '000000', 'password', 'contraseña', 'contrasena', 'qwerty', 'abc123', 'admin', 'admin123', 'farmacia', 'sucursal'];
   function passProblem(p, usuario = '') {
-    if (p.length < 6) return 'La contraseña debe tener al menos 6 caracteres.';
+    if (p.length < 8) return 'La contraseña debe tener al menos 8 caracteres.';
     if (COMMON.includes(p.toLowerCase()) || (usuario && p.toLowerCase().includes(usuario.toLowerCase()))) return 'Esa contraseña es muy fácil de adivinar. Usa otra.';
     return '';
   }
@@ -3120,12 +3128,19 @@
     ['#usersList', '#catalogStats', '#catalogList', '#invPreview', '#logStats', '#logList', '#orderList', '#loadPreview', '#countList', '#extrasBox', '#summary']
       .forEach((sel) => { const el = $(sel); if (el) el.innerHTML = ''; });
     const tb = $('#resultsTable tbody'); if (tb) tb.innerHTML = '';
-    if (SERVER) db.orders = [];
+    if (SERVER) {
+      db.orders = [];
+      // Con servidor, las fotos de la tablet son solo copias de las que ya están en el servidor (se suben antes de
+      // guardarse aquí): al salir se borran, para que la siguiente persona no las vea. Lo pendiente de enviar se conserva.
+      Fotos.clear();
+      photoUrls.forEach((u) => { if (u) URL.revokeObjectURL(u); }); photoUrls.clear();
+    }
     const setup = SERVER ? !(serverInfo && serverInfo.configurado) : !users.length;
     show('login');
     $('#loginTitle').textContent = setup ? 'Configurar la app' : 'Iniciar sesión';
     $('#loginSub').textContent = setup ? 'Crea el usuario administrador. Con él podrás crear los usuarios de cada sucursal.' : 'Ingresa con tu usuario y contraseña.';
     $('#setupFields').hidden = !setup;
+    $('#setupTokenField').hidden = !(setup && SERVER && serverInfo && serverInfo.requiereClave);
     $('#setupFields2').hidden = !setup;
     $('#setupImport').hidden = !setup || SERVER;
     $('#btnLoginText').textContent = setup ? 'Crear administrador y entrar' : 'Entrar';
@@ -3161,7 +3176,7 @@
         // Con servidor: el servidor valida la contraseña, bloquea intentos y registra la bitácora.
         if (!(serverInfo && serverInfo.configurado)) {
           if (pass !== $('#setupPass2').value) return loginError('Las contraseñas no coinciden.');
-          const r = await api('setup.php', { method: 'POST', body: { nombre: $('#setupNombre').value.trim(), usuario, clave: pass } });
+          const r = await api('setup.php', { method: 'POST', body: { nombre: $('#setupNombre').value.trim(), usuario, clave: pass, ...(serverInfo && serverInfo.requiereClave ? { token: $('#setupToken').value } : {}) } });
           serverInfo.configurado = true;
           return afterLogin(r.usuario);
         }
@@ -3232,6 +3247,7 @@
       catch (e) { if (e.status === 401) return; info('No se pudo cargar', esc(e.message)); }
     }
     if (checkHash()) return;
+    if (SERVER && await ofrecerContingencia()) return;
     // Al recargar, se vuelve a la pantalla en que estaba.
     let st = null;
     try { st = restored ? JSON.parse(sessionStorage.getItem(VISTA_KEY)) : null; } catch (e) { /* nada */ }
@@ -3387,14 +3403,14 @@
     const rolSel = u ? (u.rol === 'sucursal' ? 'auxiliar' : u.rol) : rolNuevo;
     const titulo = u ? 'Editar usuario' : { qf: 'Nueva QF (Químico Farmacéutico)', auxiliar: 'Nuevo auxiliar de farmacia', admin: 'Nuevo administrador' }[rolNuevo] || 'Nuevo usuario';
     const r = await ask({ title: titulo,
-      html: `<label>Nombre completo<input name="nombre" value="${esc(u ? u.nombre : '')}"></label>
+      html: `<label>Nombre completo<input name="nombre" maxlength="120" value="${esc(u ? u.nombre : '')}"></label>
         <label>Usuario (para entrar)<input name="usuario" value="${esc(u ? u.usuario : '')}" autocapitalize="none" spellcheck="false"></label>
         <label>Rol<select name="rol">
           <option value="auxiliar" ${rolSel === 'auxiliar' ? 'selected' : ''}>Auxiliar de farmacia: solo digita cantidades</option>
           <option value="qf" ${rolSel === 'qf' ? 'selected' : ''}>QF (Químico Farmacéutico): carga el inventario, revisa y aprueba</option>
           <option value="admin" ${rolSel === 'admin' ? 'selected' : ''}>Administrador: configura y carga pedidos</option></select></label>
         <label>Sucursal${SERVER ? ' (obligatoria para QF y auxiliar)' : ' (opcional)'}<input name="sucursal" value="${esc(u ? u.sucursal : '')}" placeholder="Ej: CL0099 CENTRO"></label>
-        ${u ? '' : '<label>Contraseña inicial<input name="pass" type="password" autocomplete="new-password"></label><p class="small muted">Mínimo 6 caracteres; no se aceptan claves comunes como 123456. La persona puede cambiarla después en Mi cuenta.</p>'}`,
+        ${u ? '' : '<label>Contraseña inicial<input name="pass" type="password" autocomplete="new-password"></label><p class="small muted">Mínimo 8 caracteres; no se aceptan claves comunes como 123456. La persona puede cambiarla después en Mi cuenta.</p>'}`,
       buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
     if (r.value !== 'ok') return;
     const f = r.fields;
@@ -3703,12 +3719,14 @@
     if (r.length === 1) mostrarPrecio(r[0]); else listaNombres(v);
   });
   // Cámara para consultar precio: lee la zona central cada 120 ms y muestra cada producto distinto que pase.
-  async function abrirCamPrecio() {
+  // (También la usa el conteo de contingencia: otra caja, otro botón y otra acción al leer.)
+  const CAM_PRECIO = { vista: 'precio', box: '#precioCam', btn: '#btnPrecioCam', st: '#precioCamSt', foto: '#filePrecioFoto', alLeer: (c) => consultarCodigo(c) };
+  async function abrirCamPrecio(cfg = CAM_PRECIO) {
     if (camPrecio) return cerrarCamPrecio();
-    const box = $('#precioCam'), st = { stream: null, timer: 0, ultimo: '', t: 0 };
+    const box = $(cfg.box), st = { stream: null, timer: 0, ultimo: '', t: 0, cfg };
     camPrecio = st;
-    box.hidden = false; $('#btnPrecioCam').innerHTML = ic('x') + ' Cerrar';
-    $('#precioCamSt').textContent = 'Abriendo la cámara…';
+    box.hidden = false; $(cfg.btn).innerHTML = ic('x') + ' Cerrar';
+    $(cfg.st).textContent = 'Abriendo la cámara…';
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Este navegador no permite usar la cámara aquí (la página debe abrirse con https).');
       const [stream] = await Promise.all([navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }), loadZXing()]);
@@ -3718,7 +3736,7 @@
       v.setAttribute('playsinline', ''); v.muted = true; v.srcObject = stream;
       const cont = box.querySelector('.precio-video'); cont.innerHTML = '<div class="reader-frame"><span></span></div>'; cont.prepend(v);
       await v.play();
-      $('#precioCamSt').textContent = 'Apunta al código de barras dentro del recuadro…';
+      $(cfg.st).textContent = 'Apunta al código de barras dentro del recuadro…';
       const cv = document.createElement('canvas');
       const loop = async () => {
         if (camPrecio !== st) return;
@@ -3730,7 +3748,7 @@
             ctx.drawImage(v, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cv.width, cv.height);
             const r = await decodeImage(ctx.getImageData(0, 0, cv.width, cv.height));
             const ahora = Date.now();
-            if (r && camPrecio === st && (r.text !== st.ultimo || ahora - st.t > 2500)) { st.ultimo = r.text; st.t = ahora; consultarCodigo(r.text); }
+            if (r && camPrecio === st && (r.text !== st.ultimo || ahora - st.t > 2500)) { st.ultimo = r.text; st.t = ahora; cfg.alLeer(r.text); }
           } catch (e) { /* cuadro ilegible */ }
         }
         st.timer = setTimeout(loop, 120);
@@ -3740,7 +3758,7 @@
       cerrarCamPrecio();
       const r = await ask({ title: 'No se pudo abrir la cámara', html: `<p>${esc(camaraError(err))}</p><p class="small muted">Puedes leer el código desde una <b>foto</b> o escribirlo en el buscador.</p>`,
         buttons: [{ label: 'Cerrar', value: '' }, { label: 'Leer desde foto', value: 'foto', cls: 'primary' }] });
-      if (r.value === 'foto') $('#filePrecioFoto').click();
+      if (r.value === 'foto') $(cfg.foto).click();
     }
   }
   function cerrarCamPrecio() {
@@ -3749,9 +3767,9 @@
     if (!st) return;
     clearTimeout(st.timer);
     try { if (st.stream) st.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ya detenido */ }
-    $('#precioCam').querySelector('.precio-video').innerHTML = '';
-    $('#precioCam').hidden = true;
-    $('#btnPrecioCam').innerHTML = ic('scan') + ' Escanear';
+    $(st.cfg.box).querySelector('.precio-video').innerHTML = '';
+    $(st.cfg.box).hidden = true;
+    $(st.cfg.btn).innerHTML = ic('scan') + ' Escanear';
   }
   $('#btnPrecioCam').onclick = () => abrirCamPrecio();
   $('#btnPrecioCamStop').onclick = () => cerrarCamPrecio();
@@ -4045,13 +4063,55 @@
     st.innerHTML = '<span class="spinner"></span><span>Verificando la cadena de registros…</span>';
     let r;
     if (SERVER) {
-      try { const v = await api('bitacora.php?verificar=1'); r = { ok: v.integra, total: v.total, motivo: v.motivo, malo: v.ts ? { ts: v.ts } : null }; }
-      catch (e) { r = { ok: false, total: 0, motivo: e.message }; }
+      // Por partes (el servidor revisa hasta 200.000 registros por llamada y dice desde dónde seguir).
+      try {
+        let v, desde = 0;
+        do {
+          v = await api('bitacora.php?verificar=1&desde_n=' + desde);
+          desde = v.siguiente || 0;
+          if (desde) st.innerHTML = `<span class="spinner"></span><span>Verificando la cadena de registros… ${v.total.toLocaleString('es-CL')} revisados</span>`;
+        } while (v.integra && desde);
+        r = { ok: v.integra, total: v.total, motivo: v.motivo, malo: v.ts ? { ts: v.ts } : null, archivados: v.archivados || 0, tramos: v.tramos || 0 };
+      } catch (e) { r = { ok: false, total: 0, motivo: e.message }; }
     } else r = await Bitacora.verify();
     audit('Verificó integridad de la bitácora', { resultado: r.ok ? 'ok' : 'error', detalle: r.ok ? `${r.total} registros íntegros` : r.motivo });
     st.className = 'load-status ' + (r.ok ? 'ok' : 'err');
-    st.innerHTML = r.ok ? `${ic('check')}<span>Bitácora íntegra: ${r.total.toLocaleString('es-CL')} registros sin alteraciones.</span>`
+    st.innerHTML = r.ok ? `${ic('check')}<span>Bitácora íntegra: ${r.total.toLocaleString('es-CL')} registros sin alteraciones${r.archivados ? ` (${r.archivados.toLocaleString('es-CL')} de ellos archivados en ${r.tramos} ${r.tramos === 1 ? 'tramo' : 'tramos'})` : ''}.${SERVER && isAdmin() ? ' Para detectar también que se borraron los últimos registros o que alguien con acceso a la base rehízo la cadena, compárala con los sellos guardados afuera (botón "Sello").' : ''}</span>`
       : `${ic('alert')}<span><b>Se detectó una alteración:</b> ${esc(r.motivo)}${r.malo ? ` (registro del ${fmtDate(r.malo.ts, true)})` : ''}.</span>`;
+  };
+  // Sello: último número y hash de la bitácora, para guardarlo fuera del sistema (lo publica también una tarea diaria, ver DEPLOY.md).
+  $('#btnLogSeal').onclick = async () => {
+    const { value: v } = await ask({ title: 'Sello de la bitácora',
+      html: `<p>El sello es el número y el código (hash) del último registro. Guardado fuera del sistema, sirve para comprobar después que nadie borró los últimos registros ni rehízo la cadena con acceso directo a la base.</p>
+        <p class="small muted">Con servidor, una tarea diaria lo publica en un almacenamiento que no se puede borrar (ver DEPLOY.md). También puedes descargarlo y guardarlo tú.</p>
+        <label class="field">Sellos guardados (uno o varios archivos .json)<input type="file" id="selloFiles" accept=".json,application/json" multiple></label>`,
+      buttons: [{ label: 'Cerrar', value: 'no' }, { label: 'Descargar sello actual', value: 'bajar' }, { label: 'Verificar con estos sellos', value: 'verificar', cls: 'primary' }] });
+    const st = $('#logStatus');
+    if (v === 'bajar') {
+      try {
+        const s = (await api('sello.php')).sello;
+        download(new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' }), `sello-bitacora-${dayKey(Date.now())}-n${s.n}.json`);
+      } catch (e) { info('No se pudo descargar el sello', esc(e.message)); }
+      return;
+    }
+    if (v !== 'verificar') return;
+    const files = [...(($('#selloFiles') || {}).files || [])];
+    if (!files.length) return info('Elige los sellos', 'Selecciona uno o varios archivos de sello (.json) para compararlos con la bitácora.');
+    const sellos = [];
+    for (const f of files) {
+      try { const j = JSON.parse(await f.text()); (Array.isArray(j) ? j : [j]).forEach((x) => sellos.push(x)); }
+      catch (e) { return info('Archivo no válido', `${esc(f.name)} no es un sello (.json).`); }
+    }
+    st.className = 'load-status busy'; st.hidden = false;
+    st.innerHTML = '<span class="spinner"></span><span>Comparando con los sellos…</span>';
+    try {
+      const r = await api('sello.php', { method: 'POST', body: { sellos } });
+      const malos = r.resultados.filter((x) => x.ok === false), arch = r.resultados.filter((x) => x.ok === null);
+      st.className = 'load-status ' + (malos.length ? 'err' : 'ok');
+      st.innerHTML = malos.length
+        ? `${ic('alert')}<span><b>La bitácora no coincide con ${malos.length} de ${r.resultados.length} sellos:</b> ${malos.slice(0, 3).map((x) => esc(x.motivo)).join(' · ')}${malos.length > 3 ? '…' : ''}</span>`
+        : `${ic('check')}<span>Coincide con ${r.coinciden} de ${r.resultados.length} sellos${arch.length ? ` (${arch.length} en tramos archivados: se revisan con el archivo del tramo)` : ''}. Último registro: ${r.ultimo.toLocaleString('es-CL')}.</span>`;
+    } catch (e) { st.className = 'load-status err'; st.innerHTML = `${ic('alert')}<span>${esc(e.message)}</span>`; }
   };
   $('#btnLogExport').onclick = async () => {
     let list = filteredLog();
@@ -4132,6 +4192,192 @@
   if (!window.REVISION_DEMO && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin modo offline */ });
   }
+  // =========================================================
+  // CONTEO DE CONTINGENCIA: el servidor no responde al abrir la app
+  // =========================================================
+  // Se cuenta a ciegas (solo códigos y cantidades, sin datos del sistema) y se guarda en la tablet. Al volver la conexión,
+  // quien entra elige el pedido o inventario abierto de su sucursal y el conteo se suma con el guardado normal
+  // (el servidor pone quién y cuándo; la bitácora registra que vino de una contingencia y el nombre que se declaró).
+  const CONT_KEY = 'revision-contingencia';
+  const CONT_MAX = 20000;
+  const contLeerDatos = () => { const c = loadJSON(CONT_KEY, null); return c && Array.isArray(c.lecturas) ? c : null; };
+  const contGuardar = (c) => { try { localStorage.setItem(CONT_KEY, JSON.stringify(c)); return true; } catch (e) { alert('No se pudo guardar en esta tablet: ' + e.message); return false; } };
+  const CAM_CONT = { vista: 'conting', box: '#contCam', btn: '#btnContCam', st: '#contCamSt', foto: '#fileContFoto', alLeer: (c) => contLeer(c) };
+  function abrirContingencia() {
+    const c = contLeerDatos() || { inicio: Date.now(), quien: '', lecturas: [] };
+    contGuardar(c);
+    show('conting', 'Conteo de contingencia');
+    $('#contQuien').value = c.quien || '';
+    contPintar();
+    setTimeout(() => $('#contQuien').value ? $('#contCodigo').focus() : $('#contQuien').focus(), 50);
+  }
+  function contPintar() {
+    const c = contLeerDatos() || { lecturas: [] };
+    const tot = new Map();
+    c.lecturas.forEach((l) => tot.set(l.c, (tot.get(l.c) || 0) + l.n));
+    const uds = c.lecturas.reduce((a, l) => a + l.n, 0);
+    $('#contResumen').textContent = c.lecturas.length ? `${c.lecturas.length.toLocaleString('es-CL')} lecturas · ${tot.size.toLocaleString('es-CL')} códigos · ${uds.toLocaleString('es-CL')} unidades${c.inicio ? ' · desde ' + fmtDate(c.inicio) : ''}` : 'Aún no hay lecturas.';
+    // La última lectura arriba; se muestran los 200 códigos más recientes (el resto queda guardado igual).
+    const orden = [...new Set(c.lecturas.slice().reverse().map((l) => l.c))].slice(0, 200);
+    $('#contLista').innerHTML = orden.length ? `<ul class="cont-lista">${orden.map((k) => `<li><span>${esc(k)}</span><b>${tot.get(k).toLocaleString('es-CL')}</b></li>`).join('')}</ul>` : '';
+    $('#btnContUndo').disabled = !c.lecturas.length;
+  }
+  function contLeer(raw) {
+    const g = GS1.parse(String(raw || '').trim());
+    const code = normCode(g ? g.gtin : raw);
+    if (!code) return;
+    const c = contLeerDatos() || { inicio: Date.now(), quien: '', lecturas: [] };
+    if (c.lecturas.length >= CONT_MAX) { beep(false); return flash('Se alcanzó el máximo de lecturas guardadas en la tablet.', 'warn'); }
+    const n = Math.min(9999, Math.max(1, Math.round(parseNum($('#contQty').value)) || 1));
+    // c: código normalizado (para buscar); r: como se leyó (sin perder ceros a la izquierda); lote y vencimiento del DataMatrix.
+    c.lecturas.push({ c: code, r: String(g ? g.gtin : raw).trim().slice(0, 64), n, ts: Date.now(), ...(g && g.lote ? { lote: g.lote } : {}), ...(g && g.vencimiento ? { v: g.vencimiento } : {}) });
+    c.quien = $('#contQuien').value.trim().slice(0, 80);
+    if (!contGuardar(c)) return;
+    $('#contQty').value = '1';
+    beep(true);
+    flash(`${ic('check')}<span>${esc(code)} · +${n}</span>`, 'ok');
+    contPintar();
+  }
+  $('#contCodigo').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const v = e.target.value.trim(); e.target.value = '';
+    if (v) contLeer(v);
+  });
+  // Si la pistola lee con el cursor en "Quién cuenta", la lectura va como código y no queda en el nombre.
+  $('#contQuien').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const m = e.target.value.match(/^(.*?)(\d{6,})$/);
+    if (m) { e.target.value = m[1].trim(); contLeer(m[2]); }
+    $('#contCodigo').focus();
+  });
+  $('#contQuien').addEventListener('change', () => { const c = contLeerDatos(); if (c) { c.quien = $('#contQuien').value.trim().slice(0, 80); contGuardar(c); } });
+  $('#btnContUndo').onclick = () => {
+    const c = contLeerDatos(); if (!c || !c.lecturas.length) return;
+    const l = c.lecturas.pop(); contGuardar(c); contPintar();
+    flash(`Deshecho: ${esc(l.c)} · ${l.n}`, 'info');
+  };
+  $('#btnContCam').onclick = () => abrirCamPrecio(CAM_CONT);
+  $('#btnContCamStop').onclick = () => cerrarCamPrecio();
+  $('#fileContFoto').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try {
+      if (tooBig(f)) throw new Error(`La foto pesa más de ${MAX_MB} MB.`);
+      const r = await decodeImage(f);
+      if (r) contLeer(r.text); else { beep(false); flash('No se encontró ningún código en la foto.', 'warn'); }
+    } catch (err) { flash(esc(err.message || 'No se pudo leer la foto.'), 'warn'); }
+  };
+  $('#btnContRetry').onclick = async () => {
+    const b = $('#btnContRetry'); b.disabled = true;
+    const ok = await detectServer();
+    b.disabled = false;
+    if (ok) location.reload();
+    else flash('El servidor sigue sin responder. Lo contado sigue guardado en la tablet.', 'warn');
+  };
+  // Al entrar con servidor: si hay un conteo de contingencia, se ofrece sumarlo a un documento abierto.
+  async function ofrecerContingencia() {
+    const c = contLeerDatos();
+    if (!c || !c.lecturas.length || !SERVER || !me) return false;
+    // ¿Hay en esta tablet cambios sin enviar de ese documento (de esta u otra persona)? Entonces no se suma ahora:
+    // al enviarse podrían llevar ya la contingencia (se sumaría dos veces) o se pisarían esos cambios.
+    const pendiente = (id) => pendingSync.has(id) || pendRetenidos.has(id) || Object.values(leerPendientes()).some((docs) => docs && docs[id]);
+    if (c.enviadoA && pendiente(c.enviadoA)) {
+      flash('El conteo de contingencia está pendiente de envío: se confirmará cuando lleguen los cambios guardados en la tablet.', 'warn');
+      return false;
+    }
+    // Ya se sumó antes pero no se confirmó el guardado: si el servidor ya lo tiene (su tramo, que se identifica por la
+    // hora de la primera lectura), se borra de la tablet; si no, se ofrece de nuevo. Así nunca se suma dos veces.
+    if (c.enviadoA) {
+      try {
+        const d = (await api('documentos.php?id=' + encodeURIComponent(c.enviadoA))).documento;
+        if ((d.tramos || []).some((t) => t && (t.iniT || t.ini) === c.lecturas[0].ts)) {
+          try { localStorage.removeItem(CONT_KEY); } catch (e) { /* nada */ }
+          flash(`${ic('check')}<span>El conteo de contingencia ya está en ${esc(d.nombre)}</span>`, 'ok');
+          return false;
+        }
+      } catch (e) { if (e.status !== 404 && e.status !== 403) return false; }
+      delete c.enviadoA; contGuardar(c);
+    }
+    const abiertos = db.orders.filter((o) => !o.finishedAt && !o.verifiedAt);
+    const resumen = `${c.lecturas.length.toLocaleString('es-CL')} lecturas${c.quien ? ` de ${esc(c.quien)}` : ''}, entre el ${fmtDate(c.lecturas[0].ts)} y el ${fmtDate(c.lecturas[c.lecturas.length - 1].ts)}`;
+    if (!abiertos.length) {
+      await ask({ title: 'Conteo de contingencia pendiente', html: `<p>Esta tablet tiene un conteo hecho sin conexión (${resumen}).</p><p>No hay pedidos ni inventarios abiertos de tu sucursal para sumarlo. Pide que se cree el documento y vuelve a entrar: el conteo sigue guardado en la tablet.</p>` });
+      return false;
+    }
+    const opts = abiertos.map((o) => `<option value="${esc(o.id)}">${esc(o.nombre)}${o.sucursal ? ' · ' + esc(o.sucursal) : ''}</option>`).join('');
+    const r = await ask({ title: 'Conteo de contingencia pendiente',
+      html: `<p>Esta tablet tiene un conteo hecho sin conexión (${resumen}).</p>
+        <label class="field">Sumarlo a<select name="doc">${opts}</select></label>
+        <p class="small muted">Las cantidades se suman a lo ya contado en ese documento. Queda en la bitácora a tu nombre, con el nombre declarado de quien contó.</p>`,
+      buttons: [{ label: 'Más tarde', value: '' }, { label: 'Descartar', value: 'descartar', cls: 'danger' }, { label: 'Sumar al documento', value: 'sumar', cls: 'primary' }] });
+    if (r.value === 'descartar') {
+      const ok = await ask({ title: '¿Descartar el conteo de contingencia?', html: `<p>Se borrarán de esta tablet ${resumen}. No se puede deshacer.</p>`,
+        buttons: [{ label: 'Cancelar', value: '' }, { label: 'Descartar', value: 'si', cls: 'danger' }] });
+      if (ok.value === 'si') {
+        audit('Descartó un conteo de contingencia', { doc: null, detalle: `${c.lecturas.length} lecturas · declarado: ${c.quien || 'sin nombre'}` });
+        try { localStorage.removeItem(CONT_KEY); } catch (e) { /* nada */ }
+      }
+      return false;
+    }
+    if (r.value !== 'sumar' || !r.fields.doc) return false;
+    if (pendiente(r.fields.doc)) { info('Espera un momento', 'Ese documento tiene cambios guardados en esta tablet que aún no llegan al servidor. Cuando se envíen, vuelve a entrar para sumar el conteo de contingencia (sigue guardado).'); return false; }
+    try { replaceDoc((await api('documentos.php?id=' + encodeURIComponent(r.fields.doc))).documento); }
+    catch (e) { info('No se pudo abrir', esc(e.message)); return false; }
+    const o = getOrder(r.fields.doc);
+    if (!o || o.finishedAt) { info('No se pudo sumar', 'Ese documento ya se cerró. Elige otro.'); return false; }
+    current = o;
+    // Sumar por código y lote: producto del documento (código o SKU, también por el maestro), el lote como en el conteo
+    // normal (otro lote = agregado "Lote distinto al enviado") y, si no está, agregado. El vencimiento se guarda para la QF.
+    const grupos = new Map();
+    c.lecturas.forEach((l) => {
+      const k = l.c + '|' + normLote(l.lote || '');
+      const g = grupos.get(k) || grupos.set(k, { code: l.c, raw: l.r || l.c, lote: l.lote || '', n: 0, v: '' }).get(k);
+      g.n += l.n;
+      if (l.v && (!g.v || l.v < g.v)) g.v = l.v;
+    });
+    let enLista = 0, fuera = 0;
+    o.counts = o.counts || {}; o.extras = o.extras || []; o.venc = o.venc || {};
+    const extra = (datos) => {
+      let ex = o.extras.find((x) => normCode(x.codigo) === normCode(datos.codigo) && normLote(x.lote) === normLote(datos.lote));
+      if (!ex) { ex = { id: uid(), sku: '', cantidad: 0, ...datos }; o.extras.push(ex); }
+      return ex;
+    };
+    for (const g of grupos.values()) {
+      const cat = catalogFind(g.code);
+      let matches = o.items.filter((i) => (i.codigo && normCode(i.codigo) === g.code) || (i.sku && normCode(i.sku) === g.code));
+      if (!matches.length && cat) matches = o.items.filter((i) => (i.sku && normCode(i.sku) === normCode(cat.sku)) || (i.codigo && cat.ean && normCode(i.codigo) === normCode(cat.ean)));
+      let destino, id;
+      if (matches.length) {
+        let it = g.lote ? matches.find((i) => normLote(i.lote) === normLote(g.lote)) : matches[0];
+        if (!it && g.lote) { const sinLote = matches.filter((i) => !i.lote); if (sinLote.length === 1) it = sinLote[0]; }
+        if (it) { o.counts[it.id] = (Number(o.counts[it.id]) || 0) + g.n; id = it.id; enLista++; }
+        else { destino = extra({ codigo: matches[0].codigo, sku: matches[0].sku || '', producto: matches[0].producto, lote: g.lote, motivo: 'Lote distinto al enviado' }); fuera++; }
+      } else {
+        destino = extra({ codigo: cat && cat.ean ? cat.ean : g.raw, sku: cat ? cat.sku : '', producto: (cat && cat.nombre) || `Código ${g.raw} (contingencia)`, lote: g.lote, motivo: T(o).extra });
+        fuera++;
+      }
+      if (destino) { destino.cantidad += g.n; id = destino.id; }
+      if (g.v) { const dias = daysTo(g.v); if (dias !== null && dias <= VENC_DIAS && (!o.venc[id] || g.v < o.venc[id])) o.venc[id] = g.v; }
+    }
+    // El tiempo de la contingencia queda como un tramo propio (de la primera a la última lectura). Su hora de inicio
+    // identifica el envío (ver arriba).
+    const t = o.tramos || (o.tramos = []);
+    t.push({ ini: c.lecturas[0].ts, fin: c.lecturas[c.lecturas.length - 1].ts, n: c.lecturas.length, por: me.nombre, pausaMin: ajustes.pausaMin });
+    o.startedAt = o.startedAt || c.lecturas[0].ts;
+    audit('Subió conteo de contingencia', { detalle: `${c.lecturas.length} lecturas · ${grupos.size} códigos/lotes (${enLista} del documento, ${fuera} fuera de la lista) · contó (declarado): ${c.quien || 'sin nombre'} · ${fmtDate(c.lecturas[0].ts)} a ${fmtDate(c.lecturas[c.lecturas.length - 1].ts)}` });
+    // La contingencia se borra de la tablet solo cuando el servidor confirmó el guardado.
+    c.enviadoA = o.id; contGuardar(c);
+    pendingSync.add(o.id); o._rev = (o._rev || 0) + 1;   // como cualquier cambio: queda pendiente en la tablet hasta que el servidor lo confirme
+    const guardado = await syncDoc(o.id);
+    if (guardado) { try { localStorage.removeItem(CONT_KEY); } catch (e) { /* nada */ } }
+    await openOrder(o.id);
+    if (!guardado) { flash('El conteo de contingencia quedó en la tablet y se volverá a ofrecer al entrar.', 'warn'); return true; }
+    flash(`${ic('check')}<span>Conteo de contingencia sumado a ${esc(o.nombre)}</span>`, 'ok');
+    return true;
+  }
+
   (async () => {
     // ¿Hay servidor? Entonces usuarios, documentos y bitácora viven allá.
     serverInfo = await detectServer();
@@ -4140,8 +4386,10 @@
     if (!serverInfo && eraServidor && !window.REVISION_DEMO) {
       // Esta tablet trabaja con servidor: sin señal no se pasa al modo local (pediría crear otro administrador).
       for (;;) {
-        await ask({ title: 'Sin conexión con el servidor', html: '<p>No se pudo conectar con el servidor. Revisa la señal (wifi o datos) y vuelve a intentar.</p><p class="small muted">Lo que alcanzaste a registrar quedó guardado en este equipo y se enviará al volver a entrar.</p>',
-          buttons: [{ label: 'Reintentar', value: 'ok', cls: 'primary' }] });
+        const pend = contLeerDatos();
+        const r = await ask({ title: 'Sin conexión con el servidor', html: '<p>No se pudo conectar con el servidor. Revisa la señal (wifi o datos) y vuelve a intentar.</p><p class="small muted">Lo que alcanzaste a registrar quedó guardado en este equipo y se enviará al volver a entrar.</p><p class="small muted">Si el servidor no vuelve y hay que seguir, puedes <b>contar sin conexión</b>: las lecturas quedan en la tablet y se suman a un pedido o inventario al volver la conexión.</p>',
+          buttons: [{ label: pend && pend.lecturas.length ? 'Seguir contando sin conexión' : 'Contar sin conexión', value: 'cont' }, { label: 'Reintentar', value: 'ok', cls: 'primary' }] });
+        if (r.value === 'cont') { abrirContingencia(); return; }
         serverInfo = await detectServer();
         if (serverInfo) break;
       }
@@ -4157,6 +4405,8 @@
       showLogin();
       return;
     }
+    // Sin servidor: aviso permanente de que es para probar (los datos no salen de este navegador ni tienen respaldo).
+    $('#avisoDemo').hidden = false;
     // Demo: usuarios de prueba para entrar sin configurar nada.
     if (window.REVISION_DEMO) {
       for (const [nombre, usuario, pass, rol] of DEMO_USERS) {

@@ -31,14 +31,19 @@ function save_doc(array $d, array $u, int $version): int {
 const ITEM_FIELDS = ['id', 'sku', 'codigo', 'producto', 'categoria', 'cantidad', 'lote', 'precio', 'vencimiento', 'unidad', 'fueraCatalogo'];
 // Productos del documento: solo los campos conocidos, con su forma (al crear y cuando el administrador los corrige).
 function limpiar_items($lista): array {
-    $items = [];
+    $items = []; $vistos = [];
     foreach (is_array($lista) ? $lista : [] as $it) {
         if (!is_array($it)) continue;
         $x = [];
         foreach (ITEM_FIELDS as $k) if (array_key_exists($k, $it)) $x[$k] = $it[$k];
-        $x['id'] = preg_replace('/[^A-Za-z0-9_\-]/', '', (string) ($x['id'] ?? '')) ?: rand_id(6);
+        $x['id'] = substr(preg_replace('/[^A-Za-z0-9_\-]/', '', (string) ($x['id'] ?? '')), 0, 40) ?: rand_id(6);
+        // Un id repetido haría que dos productos compartan el mismo conteo: el repetido recibe otro, siempre el mismo
+        // para la misma lista (id-2, id-3…), así comparar dos limpiezas de la misma lista da igual.
+        if (isset($vistos[$x['id']])) { $base = substr($x['id'], 0, 34); $k = 2; while (isset($vistos["$base-$k"])) $k++; $x['id'] = "$base-$k"; }
+        $vistos[$x['id']] = true;
         $x['cantidad'] = is_numeric($x['cantidad'] ?? null) ? 0 + $x['cantidad'] : 0;
-        $x['precio'] = is_numeric($x['precio'] ?? null) ? 0 + $x['precio'] : 0;
+        // El costo no puede ser negativo (entraría al ABC con valor al revés).
+        $x['precio'] = is_numeric($x['precio'] ?? null) ? max(0, 0 + $x['precio']) : 0;
         foreach (['sku', 'codigo', 'producto', 'categoria', 'lote', 'vencimiento', 'unidad'] as $k) if (isset($x[$k])) $x[$k] = mb_substr((string) $x[$k], 0, 255);
         if (isset($x['fueraCatalogo'])) $x['fueraCatalogo'] = (bool) $x['fueraCatalogo'];
         $items[] = $x;
@@ -69,9 +74,17 @@ function extra_ok($x): ?array {
     return ['id' => (string) $x['id'], 'codigo' => t_ok($x['codigo'] ?? '', 64), 'sku' => t_ok($x['sku'] ?? '', 64), 'producto' => t_ok($x['producto'] ?? '', 255),
         'lote' => t_ok($x['lote'] ?? '', 64), 'motivo' => t_ok($x['motivo'] ?? '', 120), 'cantidad' => n_ok($x['cantidad'] ?? 0)];
 }
-function limpiar_campos(array $cli, array $srv): array {
+function limpiar_campos(array $cli, array $srv, string $rol = ''): array {
     $mapa = fn($v) => is_array($v) ? $v : [];
-    if (array_key_exists('counts', $cli)) { $o = []; foreach ($mapa($cli['counts']) as $id => $n) if (es_id($id) && is_numeric($n)) $o[(string) $id] = n_ok($n); $cli['counts'] = $o; }
+    if (array_key_exists('counts', $cli)) {
+        // Solo conteos de productos que existen en el documento (antes se aceptaban miles de claves inventadas).
+        // Se aceptan también las claves que el servidor ya tenía (p. ej. de un producto que el admin quitó), para que
+        // la copia de la tablet no difiera de la del servidor solo por eso. Los productos nuevos solo los trae el admin.
+        $hay = [];
+        foreach (array_merge($mapa($srv['items'] ?? []), $rol === 'admin' ? $mapa($cli['items'] ?? []) : []) as $it) if (is_array($it) && isset($it['id'])) $hay[(string) $it['id']] = true;
+        foreach ($mapa($srv['counts'] ?? []) as $id => $n) $hay[(string) $id] = true;
+        $o = []; foreach ($mapa($cli['counts']) as $id => $n) if (es_id($id) && isset($hay[(string) $id]) && is_numeric($n)) $o[(string) $id] = n_ok($n); $cli['counts'] = $o;
+    }
     if (array_key_exists('extras', $cli)) $cli['extras'] = array_values(array_filter(array_map('extra_ok', array_slice($mapa($cli['extras']), 0, 5000))));
     if (array_key_exists('evid', $cli)) {
         $o = [];
@@ -278,7 +291,7 @@ if ($m === 'DELETE') {
 
 if ($m === 'PUT') {
     $cli = clean_doc(is_array($in['documento'] ?? null) ? $in['documento'] : []);
-    $cli = limpiar_campos($cli, $srv);
+    $cli = limpiar_campos($cli, $srv, (string) $u['rol']);
     $version = (int) ($in['version'] ?? 0);
     if ($version !== (int) $r['version']) out(['ok' => false, 'error' => 'Otro equipo modificó este documento.', 'conflicto' => true, 'documento' => doc_for_user($srv, $u)], 409);
     $new = $srv;

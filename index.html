@@ -7,12 +7,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Revisión">
   <title>Revisión de Pedidos</title>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js https://cdn.jsdelivr.net/npm/tesseract.js@v5.1.1/dist/worker.min.js https://cdn.jsdelivr.net/npm/tesseract.js-core@v5.1.1/; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js https://cdn.jsdelivr.net/npm/tesseract.js@v5.1.1/dist/worker.min.js https://cdn.jsdelivr.net/npm/tesseract.js-core@v5.1.1/ https://cdn.jsdelivr.net/npm/@tesseract.js-data/spa/4.0.0_best_int/ https://fonts.googleapis.com https://fonts.gstatic.com data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; frame-src 'none'; child-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js https://cdn.jsdelivr.net/npm/tesseract.js@v5.1.1/dist/worker.min.js https://cdn.jsdelivr.net/npm/tesseract.js-core@v5.1.1/; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js https://cdn.jsdelivr.net/npm/tesseract.js@v5.1.1/dist/worker.min.js https://cdn.jsdelivr.net/npm/tesseract.js-core@v5.1.1/ https://cdn.jsdelivr.net/npm/@tesseract.js-data/spa/4.0.0_best_int/ data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; frame-src 'none'; child-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700;800;900&family=Roboto+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -68,6 +66,8 @@
     <button class="user-btn" id="btnUser" hidden aria-label="Menú de usuario"></button>
   </header>
 
+  <div class="aviso-demo" id="avisoDemo" role="note" hidden><svg class="ic"><use href="#i-alert"/></svg>
+    <span><b>Modo sin servidor (prueba).</b> Los datos quedan solo en este navegador, sin respaldo, sin control de acceso central y a la vista de quien use este equipo. No ingreses el maestro, reportes de inventario, guías ni otros datos reales de la empresa: para eso se usa la versión con servidor.</span></div>
   <main id="app">
     <!-- INICIO DE SESIÓN -->
     <section id="view-login" class="view" hidden>
@@ -78,7 +78,8 @@
           <p class="muted center small" id="loginSub">Ingresa con tu usuario y contraseña.</p>
           <form id="loginForm" autocomplete="on">
             <div id="setupFields" hidden>
-              <label class="field">Nombre completo<input name="nombre" id="setupNombre" autocomplete="name"></label>
+              <label class="field" id="setupTokenField" hidden>Clave de instalación<input name="token" id="setupToken" type="password" autocomplete="off"><span class="small muted">La entrega quien instaló el servidor.</span></label>
+              <label class="field">Nombre completo<input name="nombre" id="setupNombre" maxlength="120" autocomplete="name"></label>
             </div>
             <label class="field">Usuario<input name="usuario" id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
             <label class="field">Contraseña<input name="clave" id="loginPass" type="password" autocomplete="current-password" required></label>
@@ -96,6 +97,37 @@
           <p class="small muted center" id="loginDemo" hidden></p>
           <p class="privacy-note">Esta app registra en una <b>bitácora</b> lo que hace cada usuario (inicio de sesión, conteos, revisiones y el tiempo dedicado a cada producto) para el control de pedidos e inventarios. <button type="button" class="link-btn" id="btnPrivacyLogin">Política de privacidad</button></p>
         </div>
+      </div>
+    </section>
+
+    <!-- CONTEO DE CONTINGENCIA (servidor sin respuesta) -->
+    <section id="view-conting" class="view" hidden>
+      <div class="page-head">
+        <div><span class="kicker">Sin conexión</span><h2 class="page-title">Conteo de contingencia</h2></div>
+        <div class="actions"><button class="btn" id="btnContRetry"><svg class="ic"><use href="#i-send"/></svg> Reintentar conexión</button></div>
+      </div>
+      <div class="cont-aviso"><svg class="ic"><use href="#i-alert"/></svg><div>
+        <p><b>El servidor no responde.</b> Puedes seguir contando: cada lectura queda guardada en esta tablet. Cuando vuelva la conexión, entra con tu usuario y la app te pedirá elegir el pedido o inventario abierto de tu sucursal al que se suma este conteo.</p>
+        <p class="small muted">No se muestran cantidades del sistema ni nombres: solo los códigos leídos. Si la tablet se apaga, lo contado no se pierde. No borres los datos del navegador.</p>
+      </div></div>
+      <div class="card pad">
+        <label class="field">Quién cuenta (nombre y apellido)<input id="contQuien" maxlength="80" autocomplete="name"></label>
+        <div class="search-row precio-row">
+          <label class="search"><svg class="ic"><use href="#i-search"/></svg>
+            <input type="search" id="contCodigo" data-scan="ok" placeholder="Escanea o escribe el código" autocomplete="off" enterkeyhint="done" inputmode="numeric" aria-label="Código de barras"></label>
+          <label class="field cont-qty">Cantidad<input id="contQty" type="number" min="1" max="9999" value="1" inputmode="numeric"></label>
+          <button class="btn primary" id="btnContCam"><svg class="ic"><use href="#i-scan"/></svg> Escanear</button>
+          <label class="btn" tabindex="0" role="button"><svg class="ic"><use href="#i-camera"/></svg> Foto
+            <input type="file" id="fileContFoto" accept="image/*" capture="environment" hidden></label>
+        </div>
+        <div id="contCam" class="precio-cam" hidden>
+          <div class="precio-video"></div>
+          <div class="scanner-bar"><span class="small" id="contCamSt">Abriendo la cámara…</span><span class="sp"></span>
+            <button class="btn sm dark" id="btnContCamStop"><svg class="ic"><use href="#i-x"/></svg> Cerrar cámara</button></div>
+        </div>
+        <div class="cont-pie"><span class="small muted" id="contResumen" aria-live="polite"></span><span class="sp"></span>
+          <button class="btn sm" id="btnContUndo"><svg class="ic"><use href="#i-undo"/></svg> Deshacer último</button></div>
+        <div id="contLista"></div>
       </div>
     </section>
 
@@ -201,6 +233,7 @@
         <div><span class="kicker">Auditoría</span><h2 class="page-title">Bitácora</h2></div>
         <div class="actions">
           <button class="btn" id="btnLogVerify"><svg class="ic"><use href="#i-shield"/></svg> Verificar integridad</button>
+          <button class="btn admin-only server-only" id="btnLogSeal"><svg class="ic"><use href="#i-shield"/></svg> Sello</button>
           <button class="btn primary" id="btnLogExport"><svg class="ic"><use href="#i-download"/></svg> Exportar Excel</button>
         </div>
       </div>
@@ -255,7 +288,7 @@
         <h3 class="card-title">Datos del pedido</h3>
         <div class="grid2">
           <label class="field">Nombre o N° de pedido
-            <input id="orderName" placeholder="Ej: Pedido 1052">
+            <input id="orderName" maxlength="200" placeholder="Ej: Pedido 1052">
           </label>
           <label class="field">Sucursal
             <input id="orderBranch" placeholder="Ej: CL0099 CENTRO">
@@ -292,7 +325,7 @@
           <summary>Agregar un producto a mano</summary>
           <form id="manualForm" class="grid-manual">
             <input name="codigo" placeholder="Código de barras" inputmode="numeric">
-            <input name="producto" placeholder="Producto *" required>
+            <input name="producto" maxlength="255" placeholder="Producto *" required>
             <input name="lote" placeholder="Lote">
             <input name="precio" placeholder="Precio" inputmode="decimal">
             <input name="cantidad" placeholder="Cantidad *" inputmode="numeric" required>

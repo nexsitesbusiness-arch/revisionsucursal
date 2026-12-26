@@ -12,7 +12,8 @@ if (!password_verify((string) ($in['actual'] ?? ''), $u['clave_hash'])) {
 }
 $nueva = (string) ($in['nueva'] ?? '');
 if ($p = pass_problem($nueva, $u['usuario'])) fail($p);
-q('UPDATE usuarios SET clave_hash = ? WHERE id = ?', [password_hash($nueva, PASSWORD_DEFAULT), $u['id']]);
+if (password_verify($nueva, $u['clave_hash'])) fail('La contraseña nueva debe ser distinta de la actual.');
+q('UPDATE usuarios SET clave_hash = ? WHERE id = ?', [hash_clave($nueva), $u['id']]);
 session_regenerate_id(true);
 // Cierra las demás sesiones abiertas de este usuario (otras tablets o navegadores).
 q("DELETE FROM sesiones WHERE datos LIKE ? AND id <> ?", ['%uid|s:' . strlen($u['id']) . ':"' . $u['id'] . '"%', session_id()]);

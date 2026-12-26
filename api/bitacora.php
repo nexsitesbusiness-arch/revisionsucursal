@@ -11,7 +11,7 @@ const ACCIONES_SERVIDOR = ['acceso denegado a documento', 'acceso denegado', 'ca
     'descargó guía de despacho', 'editó usuario', 'eliminó documento', 'eliminó usuario', 'error al descargar guía de despacho',
     'exportó la bitácora', 'inicio de sesión fallido', 'inicio de sesión', 'inicio de sesión bloqueado', 'intento de cambiar un documento aprobado',
     'intento de crear inventario de otra sucursal', 'intento de crear pedido sin permiso', 'intento de eliminar documento sin permiso',
-    'intento de borrar foto de evidencia', 'intento de ver la bitácora', 'demasiadas solicitudes', 'cierre rechazado: copia anterior a la reapertura', 'sesión cerrada por inactividad', 'vio la bitácora'];
+    'intento de borrar foto de evidencia', 'intento de ver la bitácora', 'intento de configurar la app sin la clave de instalación', 'sesión vencida (máximo de horas)', 'servidor: tramo de la bitácora archivado', 'descargó el sello de la bitácora', 'verificó la bitácora con sellos externos', 'intento de publicar el sello sin permiso', 'demasiadas solicitudes', 'cierre rechazado: copia anterior a la reapertura', 'sesión cerrada por inactividad', 'vio la bitácora'];
 if ($m === 'POST') {
     $in = json_in();
     $ev = array_slice(is_array($in['eventos'] ?? null) ? $in['eventos'] : [], 0, 200);
@@ -64,21 +64,8 @@ if ($m === 'GET') {
         fail('No tienes permiso para ver la bitácora.', 403);
     }
     if (!empty($_GET['verificar'])) {
-        // Recalcula toda la cadena sin cargarla entera en memoria.
-        db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
-        $prev = '';
-        $n = 0;
-        $st = q('SELECT ' . implode(', ', AUDIT_FIELDS) . ', hash_anterior, hash FROM bitacora ORDER BY n ASC');
-        $bad = null;
-        while ($r = $st->fetch()) {
-            $n++;
-            if ((int) $r['n'] !== $n) { $bad = ['motivo' => 'falta un registro', 'ts' => (int) $r['ts_ms']]; break; }
-            if ($r['hash_anterior'] !== $prev || hash('sha256', $prev . audit_canon($r)) !== $r['hash']) { $bad = ['motivo' => 'el registro fue modificado', 'ts' => (int) $r['ts_ms']]; break; }
-            $prev = $r['hash'];
-        }
-        $st->closeCursor();
-        db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
-        out($bad ? ['ok' => true, 'integra' => false, 'total' => $n] + $bad : ['ok' => true, 'integra' => true, 'total' => $n]);
+        // Por partes: la app vuelve a llamar con desde=<siguiente> hasta que no quede nada (no se corta con millones).
+        out(['ok' => true] + bitacora_verificar(is_numeric($_GET['desde_n'] ?? null) ? max(0, (int) $_GET['desde_n']) : 0));
     }
 
     // Filtros (todos en el servidor, con índices) y paginación por número de registro.
@@ -95,6 +82,7 @@ if ($m === 'GET') {
         if ($docs) { $c[] = 'doc_id IN (' . implode(',', array_fill(0, count($docs), '?')) . ')'; array_push($p, ...$docs); }
         $where[] = '(' . implode(' OR ', $c) . ')';
     }
+    $Wsuc = $where ? ' WHERE ' . $where[0] : ''; $psuc = $p;   // solo el filtro de sucursal (para las opciones)
     if (!empty($_GET['doc'])) { $where[] = 'doc_id = ?'; $p[] = (string) $_GET['doc']; }
     if (!empty($_GET['usuario_id'])) { $where[] = 'usuario_id = ?'; $p[] = (string) $_GET['usuario_id']; }
     if (!empty($_GET['usuario'])) { $where[] = 'usuario = ?'; $p[] = (string) $_GET['usuario']; }
@@ -121,7 +109,8 @@ if ($m === 'GET') {
         }
         out(['ok' => true,
             'usuarios' => array_map(fn($x) => ['usuario' => $x['usuario'], 'nombre' => $x['nombre']], $usuarios),
-            'acciones' => array_column(q('SELECT DISTINCT accion FROM bitacora ORDER BY accion')->fetchAll(), 'accion'),
+            // La QF ve solo las acciones que aparecen en lo de su sucursal (no textos escritos en otras).
+            'acciones' => array_column(q("SELECT DISTINCT accion FROM bitacora$Wsuc ORDER BY accion", $psuc)->fetchAll(), 'accion'),
             'documentos' => array_map(fn($d) => ['doc_id' => $d['doc_id'], 'doc' => $d['doc']], $docs),
         ]);
     }

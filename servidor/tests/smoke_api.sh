@@ -333,6 +333,37 @@ check "…con aviso de reintentar" "$(grep -c 'reintenta' "$T/out")" 1
 call admin GET 'bitacora.php?limite=500' >/dev/null
 check "El exceso queda una vez en la bitácora" "$(grep -o '"accion":"Demasiadas solicitudes"[^}]*clave: más de 10' "$T/out" | wc -l | tr -d ' ')" 1
 check "La tablet no puede escribir esa acción" "$(call aux POST bitacora.php '{"eventos":[{"accion":"Demasiadas solicitudes"}]}' >/dev/null; grep -o '"rechazados":[0-9]*' "$T/out")" '"rechazados":1'
+echo "Fase 2 · hallazgos menores:"
+check "Un parámetro como arreglo responde 400 (no 500)" "$(call admin GET 'bitacora.php?desde[]=2026-01-01')" 400
+check "Contraseña de menos de 8 caracteres rechazada" "$(call admin POST usuarios.php '{"nombre":"Corta","usuario":"corta","rol":"auxiliar","sucursal":"CL0099 CENTRO","clave":"Abc1234"}')" 400
+call qf4 POST login.php '{"usuario":"carla","clave":"Revisa2026"}' >/dev/null
+check "La contraseña nueva no puede ser igual a la actual" "$(call qf4 POST clave.php '{"actual":"Revisa2026","nueva":"Revisa2026"}')" 400
+LARGO=$(printf 'u%.0s' $(seq 1 64))
+call admin POST usuarios.php "{\"nombre\":\"Largo\",\"usuario\":\"$LARGO\",\"rol\":\"auxiliar\",\"sucursal\":\"CL0099 CENTRO\",\"clave\":\"Cuenta2026\"}" >/dev/null
+call admin GET usuarios.php >/dev/null; LID=$(jq -r ".usuarios[] | select(.usuario == \"$LARGO\") | .id" "$T/out")
+check "Se puede eliminar un usuario con nombre de 64 caracteres" "$(call admin DELETE "usuarios.php?id=$LID")" 200
+check "Productos con id repetido: el servidor les da ids distintos" "$(call admin POST documentos.php '{"documento":{"id":"dup0001","tipo":"pedido","nombre":"Dup","sucursal":"CL0099 CENTRO","items":[{"id":"i1","producto":"A","codigo":"11","cantidad":1,"precio":-700},{"id":"i1","producto":"B","codigo":"12","cantidad":1,"precio":5}]}}' >/dev/null; call admin GET 'documentos.php?id=dup0001' >/dev/null; jq -r '[.documento.items[].id] | unique | length' "$T/out")" 2
+check "Un costo negativo se guarda como 0" "$(jq -r '.documento.items[0].precio' "$T/out")" 0
+V=$(jq -r .documento._version "$T/out")
+call aux PUT 'documentos.php?id=dup0001' "{\"version\":$V,\"documento\":{\"counts\":{\"i1\":2,\"inventado1\":5,\"inventado2\":7}}}" >/dev/null
+check "Los conteos de productos que no existen se descartan" "$(call admin GET 'documentos.php?id=dup0001' >/dev/null; jq -c '.documento.counts' "$T/out")" '{"i1":2}'
+check "Las fotos de evidencia no quedan en la caché del navegador" "$(grep -c "no-store" api/evidencia.php)" 1
+call admin POST bitacora.php '{"eventos":[{"accion":"Acción solo de la central xyz"}]}' >/dev/null
+check "La QF no ve en los filtros acciones de otras sucursales" "$(call qf4 GET 'bitacora.php?opciones=1' >/dev/null; grep -c 'solo de la central xyz' "$T/out")" 0
+check "…el admin sí" "$(call admin GET 'bitacora.php?opciones=1' >/dev/null; grep -c 'solo de la central xyz' "$T/out")" 1
+if command -v mysql >/dev/null && mysql -uroot -e 'select 1' revision >/dev/null 2>&1; then
+  curl -s -o /dev/null -b 'REVSESS=atacantefijo1234567890abcdefABCD' "$BASE/api/sesion.php"
+  check "Un identificador de sesión elegido por el cliente no se guarda" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM sesiones WHERE id='atacantefijo1234567890abcdefABCD'")" 0
+  check "Las contraseñas nuevas se guardan con Argon2id (o bcrypt 12)" "$(mysql -uroot -N revision -e "SELECT clave_hash REGEXP '^(\\\\\$argon2id\\\\\$|\\\\\$2y\\\\\$12\\\\\$)' FROM usuarios WHERE usuario='ana'")" 1
+  # Intento fallido de entrar con otra cuenta desde una sesión abierta: no se atribuye a quien tiene la sesión.
+  call qf4 POST login.php '{"usuario":"noexiste-desde-sesion","clave":"Prueba2026"}' >/dev/null
+  check "Un intento fallido desde una sesión abierta no se atribuye a esa persona" "$(mysql --default-character-set=utf8mb4 -uroot -N revision -e "SELECT COUNT(*) FROM bitacora WHERE accion='Inicio de sesión fallido' AND usuario_id IS NOT NULL")" 0
+  # Error 500 forzado (tabla de topes sin permiso un momento): un solo JSON con número de referencia.
+  mysql -uroot revision -e "REVOKE INSERT, UPDATE ON revision.limites FROM 'revision_app'@'%'" 2>/dev/null
+  call admin PUT ajustes.php '{"ajustes":{"pausaMin":3,"usoMapa":"contar"}}' > "$T/code"
+  check "Un error del servidor responde un solo JSON con número de referencia" "$(cat "$T/code")|$(jq -r '.ref | length' "$T/out" 2>/dev/null)" '500|10'
+  mysql -uroot revision -e "GRANT INSERT, UPDATE ON revision.limites TO 'revision_app'@'%'"
+fi
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429

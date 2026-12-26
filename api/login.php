@@ -37,11 +37,13 @@ $hastaDe = function (string $k) use ($now): int {
 $hasta = max($hastaDe($kU), $ipUtil ? $hastaDe($kI) : 0, $hastaDe($kC));
 if ($hasta > $now) {
     // Una vez por minuto por cuenta y equipo: los reintentos durante el bloqueo no llenan la bitácora.
-    if (contar_limite('a:bloq:' . $kU, 60000) === 1) audit_server('Inicio de sesión bloqueado', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado', 'detalle' => 'demasiados intentos fallidos']);
+    if (contar_limite('a:bloq:' . $kU, 60000) === 1) audit_server('Inicio de sesión bloqueado', ['anonimo' => true, 'usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado', 'detalle' => 'demasiados intentos fallidos']);
     fail('Demasiados intentos fallidos. Espera ' . (int) ceil(($hasta - $now) / 60000) . ' min y vuelve a intentar.', 429);
 }
 // Se verifica igual aunque el usuario no exista, para no revelar cuáles existen por el tiempo de respuesta.
-$ok = password_verify($clave, $u['clave_hash'] ?? '$2y$10$jYDFi/XL3rNALvRzoQpCZO7qJ3PXvfx8I6Q629dYC71/4isL0Wl6.');
+// (Hash de una clave al azar, del mismo tipo que los reales, para que tarde lo mismo. gitleaks:allow)
+$falso = defined('PASSWORD_ARGON2ID') ? '$argon2id$v=19$m=19456,t=2,p=1$SEhmZzNzQ05HcW1rRnUvMw$M3eBSmtIyU4hlhSE8RDXAjT3Nn6pjdKIZJvsKMQE7f8' : '$2y$12$BeqCztbsMnX3d9GwUwvdv.IMPPTZdBjtlnF/yXpPT4d7RTjy0Izoe';
+$ok = password_verify($clave, $u['clave_hash'] ?? $falso);
 if (!$u || !$ok) {
     // Suma en la base, de una vez (sin leer y luego escribir: muchas peticiones a la vez no se pisan).
     // La ventana corre desde el primer fallo; al llegar al máximo se bloquea.
@@ -60,14 +62,15 @@ if (!$u || !$ok) {
     // En la bitácora va el usuario solo si existe (lo escrito al azar no se guarda para siempre).
     // Con usuario desconocido (nombres al azar), a lo más 5 por minuto por equipo; los bloqueos siempre se anotan.
     if ($u || $bU || $bI || $bC || contar_limite('a:desc:' . $kI, 60000) <= 5)
-    audit_server('Inicio de sesión fallido', ['usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado',
+    audit_server('Inicio de sesión fallido', ['anonimo' => true, 'usuario' => $u ? $u['usuario'] : '(usuario desconocido)', 'resultado' => 'denegado',
         'detalle' => "intento $n" . ($bU ? ' · bloqueado 5 min en este equipo' : '') . ($bI ? ' · equipo bloqueado 15 min por intentos en varias cuentas' : '') . ($bC ? ' · cuenta bloqueada 15 min por intentos desde varios lugares' : '')]);
     fail($bU || $bI || $bC ? 'Demasiados intentos fallidos. Espera unos minutos y vuelve a intentar.' : 'Usuario o contraseña incorrectos.', 401);
 }
 q('DELETE FROM intentos_login WHERE usuario IN (?, ?)', [$kU, $kC]);
-if (password_needs_rehash($u['clave_hash'], PASSWORD_DEFAULT)) q('UPDATE usuarios SET clave_hash = ? WHERE id = ?', [password_hash($clave, PASSWORD_DEFAULT), $u['id']]);
+if (clave_rehacer($u['clave_hash'])) q('UPDATE usuarios SET clave_hash = ? WHERE id = ?', [hash_clave($clave), $u['id']]);
 session_regenerate_id(true);
 $_SESSION['uid'] = $u['id'];
+$_SESSION['inicio'] = time();
 $_SESSION['csrf'] = rand_id(32);
 me(true);
 audit_server('Inicio de sesión');

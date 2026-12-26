@@ -1,8 +1,10 @@
 // Modo sin conexión: guarda la app y las librerías para poder contar sin internet.
-const CACHE = 'revision-v45';
+const CACHE = 'revision-v46';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'mapa.js', 'mapa-worker.js', 'ar.js', 'gs1.js', 'importar.js', 'bitacora.js', 'desplegable.js', 'manifest.webmanifest', 'ejemplo-pedido.csv',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
+  // Fuentes incluidas (sin Google Fonts).
+  'vendor/fuentes/roboto-latin.woff2', 'vendor/fuentes/roboto-mono-latin.woff2',
   // Lector de códigos (ZXing-C++ en WebAssembly): incluido para escanear sin internet.
   'vendor/zxing/zxing-reader.js', 'vendor/zxing/zxing_reader.wasm',
   // Librerías incluidas (vendor/LEEME.md): Excel y enlaces siempre; Word y PDF se guardan al usarlas por primera vez.
@@ -31,6 +33,9 @@ self.addEventListener('fetch', (e) => {
       fetch(req).then((res) => {
         // Solo se guarda lo que llegó bien (una página de error no debe quedar como copia sin conexión).
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+        // Si el servidor responde con error (500/503), se usa la copia guardada: así la app abre igual y se puede
+        // contar sin conexión (conteo de contingencia).
+        if (res.status >= 500) return caches.match(req, { ignoreSearch: true }).then((r) => r || (req.mode === 'navigate' ? caches.match('index.html') : null)).then((r) => r || res);
         return res;
       }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html')))
     );

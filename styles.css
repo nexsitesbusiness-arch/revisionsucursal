@@ -1,3 +1,7 @@
+/* Fuentes incluidas en la app (vendor/fuentes, OFL 1.1): sin pedir nada a Google Fonts (no se envía la IP de cada tablet a terceros).
+   Roboto y Roboto Mono variables (un solo archivo para todos los grosores), subconjunto latino (español incluido). */
+@font-face { font-family: 'Roboto'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(vendor/fuentes/roboto-latin.woff2) format('woff2'); }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 100 700; font-display: swap; src: url(vendor/fuentes/roboto-mono-latin.woff2) format('woff2'); }
 /* =========================================================
    Estilo "Ejecutivo": azul corporativo, barra azul marino,
    tarjetas sobrias, botones redondos e íconos de línea.
@@ -444,6 +448,7 @@ table.log td:nth-child(6) { min-width: 180px; }
 
 /* Con servidor no se usan los envíos por enlace o archivo */
 .mode-server .local-only { display: none !important; }
+body:not(.mode-server) .server-only { display: none !important; }
 
 .venc-soon { color: var(--warn); font-weight: 700; }
 
@@ -611,3 +616,19 @@ table.log td:nth-child(6) { min-width: 180px; }
 .ciego-aviso { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 12px 16px; background: #eef2ff; color: #1e3a8a; border-bottom: 1px solid var(--border); font-size: 14px; }
 .ciego-aviso .ic { flex: none; margin-top: 2px; }
 .ciego-vacio { padding: 28px 16px !important; }
+
+/* Conteo de contingencia (sin servidor) */
+.cont-qty { width: 110px; margin: 0; }
+.cont-pie { display: flex; align-items: center; gap: 8px; margin: 12px 0 8px; }
+.cont-pie .sp { flex: 1; }
+.cont-lista { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.cont-lista li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.cont-lista b { font-weight: 500; }
+
+/* Aviso del modo sin servidor (demo): no es para datos reales */
+.aviso-demo { display: flex; gap: 8px; align-items: flex-start; padding: 8px 16px; background: var(--warn-soft); color: var(--warn); font-size: 13px; line-height: 1.4; border-bottom: 1px solid var(--border); }
+.aviso-demo .ic { flex: none; margin-top: 1px; width: 16px; height: 16px; }
+.mode-server .aviso-demo { display: none !important; }
+@media print { .aviso-demo { display: none !important; } }
+.cont-aviso { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); margin-bottom: 14px; }
+.cont-aviso .ic { flex: none; margin-top: 2px; }

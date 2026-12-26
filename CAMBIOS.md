@@ -2,6 +2,37 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 26-12-2026 · Fase 2 de la auditoría: sello externo, conservación, contingencia y menores
+
+Esta entrega corrige los puntos de la Fase 2 del plan (90 días). Cada uno tiene su prueba.
+
+1. **Sello externo de la bitácora (UPA-017):** la cadena de hash detecta un registro cambiado, pero no que alguien con acceso a la base borre los últimos registros o rehaga toda la cadena.
+   - **Sello:** número y hash del último registro. El administrador lo descarga desde **Bitácora → Sello**, y una tarea diaria (`api/sellar.php`, Cloud Scheduler) lo publica en un bucket con retención bloqueada (DEPLOY.md 2.7).
+   - **Verificar con estos sellos** compara sellos guardados con la bitácora y dice si se borraron los últimos registros o si fue reescrita. Probado con los dos ataques (quitando los triggers en la base local).
+   - La verificación de integridad ahora va por partes (200.000 registros por llamada), así no se corta con millones de registros.
+2. **Conservación de 2 años sin romper la cadena (UPA-010):** `servidor/depurar.php` (lo corre el administrador de la base; simula por defecto) archiva lo más antiguo por tramos: escribe el archivo, verifica la cadena, lo sube al bucket, guarda el tramo en `bitacora_tramos` y recién ahí borra. El trigger de borrado se cambió: solo deja borrar registros de un tramo ya archivado, con más de 700 días, y si el script lo pide (`@revision_depurar`). Tramos de a 100.000 registros; cada archivo se vuelve a leer desde el disco antes de borrar y el tramo con su borrado van en una transacción. La verificación sigue la cadena desde el último tramo, y `--verificar-archivo` revisa un archivo de tramo contra la base. También limpia copias de documentos eliminados, sesiones, topes e intentos vencidos y anonimiza usuarios eliminados; los documentos aprobados solo con `--documentos`. Migración: `servidor/sql/04_fase2.sql`.
+3. **Conteo de contingencia (UPA-006):** si el servidor no responde al abrir la app, se puede **Contar sin conexión**: lecturas a ciegas guardadas en la tablet (aguantan recargas). Al volver la conexión, quien entra elige el pedido o inventario abierto de su sucursal y se suma con el guardado normal (el servidor pone quién y cuándo; la bitácora anota el nombre declarado y las horas). Respeta lote (otro lote = agregado "Lote distinto") y guarda el vencimiento para la QF. La tablet borra la contingencia solo cuando el servidor confirmó; si el guardado falla, al volver a entrar revisa si el servidor ya la tiene, así nunca se suma dos veces. Si el servidor responde con error 500/503, la app abre igual desde la copia guardada.
+4. **Demo sin servidor (UPA-009, UPA-052):** aviso fijo arriba de que es para probar y no para datos reales. La app no se muestra dentro de un marco de otra página (GitHub Pages no permite la cabecera; se corta desde la página).
+5. **Menores:**
+   - Errores 500 con número de referencia y, en el log, usuario y ruta. Ya no salen dos JSON pegados cuando la base falla después de responder (UPA-060, UPA-039).
+   - Parámetros como arreglo (`?desde[]=`) responden 400, no 500 (UPA-077).
+   - La zona horaria de la base sigue el horario de Chile (verano e invierno), no un -03:00 fijo (UPA-047).
+   - Productos con id repetido reciben uno nuevo, el costo negativo se guarda como 0 y los conteos de productos que no existen se descartan (UPA-040, UPA-067).
+   - Se puede eliminar un usuario con nombre de 56 a 64 caracteres (UPA-038).
+   - Contraseñas de 8 caracteres o más y distintas de la actual; se guardan con Argon2id (parámetros de OWASP: 19 MiB, para no agotar la memoria de Cloud Run con varios inicios de sesión a la vez) y las antiguas se actualizan solas al entrar (UPA-070, UPA-079).
+   - La sesión no acepta identificadores inventados y vence a las 14 horas aunque se use (UPA-071).
+   - Un intento fallido de entrar desde una sesión abierta ya no queda a nombre de esa persona (UPA-043).
+   - El primer administrador pide la clave de instalación `SETUP_TOKEN` en producción (UPA-056).
+   - La QF solo ve en los filtros de la bitácora las acciones de su sucursal (UPA-073). Las fotos de evidencia no quedan en la caché del navegador (UPA-074) y, con servidor, se borran de la tablet al cerrar sesión (UPA-042; lo pendiente de enviar se conserva).
+   - Imagen de Cloud Run: copia solo los archivos de la app (lista de permitidos), de root y solo lectura; respuestas comprimidas salvo las que traen el token CSRF (UPA-058, UPA-059, UPA-065). Probado construyendo la imagen y corriendo las pruebas contra ella.
+   - Fuente Roboto incluida en la app; la CSP ya no permite Google Fonts (UPA-045).
+   - Acciones de GitHub fijadas por SHA (UPA-049). Campos con largo máximo visible (UPA-069).
+   - DEPLOY.md: red privada para la base, protección contra borrado, respaldos confidenciales y restauración en Cloud SQL, rama que se publica (UPA-086, UPA-035, UPA-036, UPA-084).
+6. **Revisión independiente:** encontró 9 problemas en lo nuevo (ids repetidos que cambiaban en cada guardado, conteos filtrados que bloqueaban a la QF, archivo de tramo incompleto, tramo y borrado sin transacción, tramo falso reciente, contingencia que se borraba antes de confirmar, la app sin abrir ante un 503, memoria de Argon2id, lote y vencimiento en la contingencia). Todos corregidos, con prueba.
+7. **Pruebas nuevas:** `prueba_sello_depurar.sh` (30), `navegador_contingencia.js` (20) y 14 más en `smoke_api.sh` (208). Todas corren en GitHub antes de publicar la demo.
+
+**Para producción (en este orden):** respaldo → `04_fase2.sql` + `GRANT SELECT ON bitacora_tramos` → secreto `SETUP_TOKEN` (solo si la base está vacía) → publicar → bucket de sellos, `SELLO_TOKEN` y la tarea diaria → usuario `revision_depurar` y el trabajo mensual. Ver DEPLOY.md 2.1, 2.3, 2.7 y 2.8.
+
 ## 26-12-2026 · Fase 1 de la auditoría: autoría desde el servidor, librerías propias y topes
 
 Esta entrega corrige los puntos de la Fase 1 del plan (30 días). Cada uno tiene su prueba.

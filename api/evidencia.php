@@ -17,7 +17,8 @@ if ($m === 'GET') {
     doc_access($u, $ev['documento_id']);
     header('Content-Type: ' . $ev['mime']);
     header('Content-Disposition: inline; filename="evidencia.jpg"');
-    header('Cache-Control: private, max-age=86400');
+    // Sin copia en la caché del navegador (la tablet puede ser compartida); la app ya guarda lo que necesita.
+    header('Cache-Control: private, no-store');
     echo $ev['contenido'];
     exit;
 }

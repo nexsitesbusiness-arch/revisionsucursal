@@ -163,15 +163,28 @@ Mientras no termina, los pasos que faltan aparecen "en curso" o "pendiente". Tam
 
 Menú de usuario → **Bitácora** (administrador y QF), o el botón **Bitácora** del reporte para ver solo ese documento. Registra quién, qué, cuándo (hora de Santiago) y en qué equipo: inicios de sesión (también los fallidos y bloqueos), documentos abiertos, cada cantidad registrada, finalización, apertura del reporte, cada revisión de producto con su tiempo, revisiones aleatorias, búsquedas, filtros, exportaciones, aprobaciones, reaperturas, evidencias y cambios de usuarios, maestro y costos. Se filtra por usuario, acción, documento, fechas y texto, y se exporta a Excel.
 
-- Los registros no se pueden editar ni borrar desde la app. Cada uno guarda la huella (hash SHA-256) del anterior: **Verificar integridad** detecta si alguien alteró o borró registros.
+- Los registros no se pueden editar ni borrar desde la app. Cada uno guarda la huella (hash SHA-256) del anterior: **Verificar integridad** detecta si alguien alteró o borró registros (con millones de registros se revisa por partes, sin cortarse).
+- **Sello** (administrador, con servidor): el número y el hash del último registro, guardado fuera del sistema. Una tarea diaria lo publica en un almacenamiento que nadie puede borrar (DEPLOY.md, 2.7) y también se puede descargar. **Verificar con estos sellos** detecta lo que la cadena sola no ve: que se borraron los últimos registros o que alguien con acceso a la base rehízo la cadena.
+- Se conserva 2 años: lo más antiguo se archiva por tramos verificados (`servidor/depurar.php`, DEPLOY.md 2.8) y la verificación sigue la cadena desde el último tramo.
 - No guarda contraseñas ni datos sensibles. Al iniciar sesión se informa a los usuarios que su actividad queda registrada.
 
 ## Seguridad
 
-- **Con servidor:** las contraseñas se guardan con `password_hash` (bcrypt). Hay bloqueo de 5 minutos tras 5 intentos fallidos desde un mismo equipo (por usuario e IP, así nadie puede bloquear a otra persona desde otro lugar) de 15 minutos para una IP con 20 intentos fallidos en cualquier cuenta y de 15 minutos para una cuenta con 30 fallidos desde cualquier lugar, cierre de sesión tras 30 minutos sin uso, cookie de sesión protegida (HttpOnly, SameSite, Secure) y token CSRF. Los permisos se validan en el servidor: el auxiliar nunca recibe cantidades ni costos, y aprobar exige que todo esté revisado. La bitácora no se puede modificar ni borrar, ni siquiera desde la base de datos (triggers y permisos mínimos); la hora la pone el servidor y la tablet no puede escribir sus hitos ("Servidor: …"). Un documento aprobado no se puede cambiar sin reabrirlo.
+- **Con servidor:** las contraseñas (8 caracteres o más) se guardan con Argon2id; las antiguas se actualizan solas al entrar. El primer administrador solo se crea con la clave de instalación (`SETUP_TOKEN`). La sesión vence además a las 14 horas de haber entrado. Hay bloqueo de 5 minutos tras 5 intentos fallidos desde un mismo equipo (por usuario e IP, así nadie puede bloquear a otra persona desde otro lugar) de 15 minutos para una IP con 20 intentos fallidos en cualquier cuenta y de 15 minutos para una cuenta con 30 fallidos desde cualquier lugar, cierre de sesión tras 30 minutos sin uso, cookie de sesión protegida (HttpOnly, SameSite, Secure) y token CSRF. Los permisos se validan en el servidor: el auxiliar nunca recibe cantidades ni costos, y aprobar exige que todo esté revisado. La bitácora no se puede modificar ni borrar, ni siquiera desde la base de datos (triggers y permisos mínimos); la hora la pone el servidor y la tablet no puede escribir sus hitos ("Servidor: …"). Un documento aprobado no se puede cambiar sin reabrirlo.
 - **Sin servidor:** las contraseñas se cifran con PBKDF2 en el equipo. Sirve para una tablet compartida, pero alguien con conocimientos técnicos y acceso físico a la tablet podría borrar los datos del navegador.
 - En los dos modos hay política de seguridad de contenido (CSP). Las librerías van incluidas en la app (`vendor/`), sin depender de un CDN; solo el lector de fotos se descarga, con verificación de integridad (SRI). Las exportaciones a Excel/CSV neutralizan fórmulas escondidas.
 - Con servidor: quién contó, quién revisó y a qué hora lo registra el servidor. Eliminar un documento deja una copia recuperable. Hay topes de tamaño y frecuencia (ver DEPLOY.md).
+- La fuente (Roboto) va incluida en la app: no se pide nada a Google Fonts, así que la IP de las tablets no llega a terceros (salvo el lector de fotos, que se baja la primera vez). La app no se abre dentro de un marco de otra página.
+- **Demo sin servidor:** muestra arriba un aviso fijo de que es para probar. **No ingresar datos reales** (maestro, reportes de SPOS, guías): quedan solo en el navegador, sin respaldo ni control central.
+
+## Si el servidor no responde (conteo de contingencia)
+
+Si al abrir la app el servidor no responde, aparece **Sin conexión con el servidor** con dos opciones: **Reintentar** o **Contar sin conexión**.
+
+- Se escanea igual (pistola, cámara o foto) y cada lectura queda guardada en la tablet, aunque se apague o se recargue. Es a ciegas: solo se ven los códigos leídos y cuántas veces.
+- Se anota quién cuenta (nombre y apellido). **Deshacer último** quita la última lectura.
+- Cuando vuelve la conexión (**Reintentar conexión**), se entra con el usuario y la app ofrece sumar ese conteo a un pedido o inventario **abierto de la sucursal**. Las cantidades se suman a lo ya contado; lo que no está en el documento queda como agregado. Queda en la bitácora ("Subió conteo de contingencia") a nombre de quien entró, con el nombre declarado y el rango de horas.
+- Si no hay un documento abierto, el conteo sigue guardado en la tablet hasta que se cree uno. También se puede descartar (queda en la bitácora).
 
 ## Vencimiento (lo audita la QF)
 
@@ -272,7 +285,7 @@ Al cerrar el conteo se registra **quién contó** y la hora de inicio y cierre (
 
 ## Publicación
 
-- **Demo sin servidor (GitHub Pages):** en GitHub, **Settings → Pages → Source: GitHub Actions**. Cada merge a `main` se publica solo. Solo se publican los archivos de la app, no el servidor ni la documentación.
+- **Demo sin servidor (GitHub Pages):** en GitHub, **Settings → Pages → Source: GitHub Actions**. Cada cambio en la rama principal (hoy `ccr-0c4907b3-s710t3`) se publica solo, si pasan todas las pruebas. Solo se publican los archivos de la app, no el servidor ni la documentación.
 - **Uso real con servidor (Google Cloud Run + Cloud SQL):** paso a paso en [`DEPLOY.md`](DEPLOY.md).
 - La cámara solo funciona con `https://` o en `localhost`.
 

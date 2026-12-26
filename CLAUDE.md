@@ -9,7 +9,7 @@ Antes de cambiar algo, usar las skills **estandares-bastian**, **cambios-sin-rom
 | Parte | Tecnología |
 |---|---|
 | Front-end | HTML + CSS + JavaScript sin framework ni compilación (`index.html`, `app.js`, `styles.css`) |
-| Librerías (incluidas en `vendor/`, ver `vendor/LEEME.md`) | xlsx 0.20.3, lz-string 1.5.0; a pedido: mammoth 1.13.1 (Word), pdf.js 4.10.38 (módulo, `isEvalSupported:false`). Solo tesseract.js 5.1.1 (OCR) viene del CDN, con SRI y rutas exactas en la CSP |
+| Librerías (incluidas en `vendor/`, ver `vendor/LEEME.md`) | xlsx 0.20.3, lz-string 1.5.0, fuentes Roboto y Roboto Mono (OFL); a pedido: mammoth 1.13.1 (Word), pdf.js 4.10.38 (módulo, `isEvalSupported:false`). Solo tesseract.js 5.1.1 (OCR) viene del CDN, con SRI y rutas exactas en la CSP |
 | Lector de códigos (incluido) | `vendor/zxing/`: zxing-wasm 3.1.5 (ZXing-C++ en WebAssembly). Se carga al abrir la cámara o leer una foto, y el service worker lo guarda para usarlo sin internet. Ver `vendor/zxing/LEEME.md` |
 | Servidor (opcional) | PHP 8.3 + Apache (imagen `php:8.3-apache`), PDO MySQL, OPcache |
 | Base de datos | MySQL 8 (Cloud SQL) o MariaDB 10.6+ en local |
@@ -17,7 +17,7 @@ Antes de cambiar algo, usar las skills **estandares-bastian**, **cambios-sin-rom
 
 ## Dos modos (la app los detecta sola)
 
-- **Sin servidor** (GitHub Pages, demo): todo vive en el navegador de cada tablet (localStorage + IndexedDB). Sirve para probar o una sucursal sola.
+- **Sin servidor** (GitHub Pages, demo): todo vive en el navegador de cada tablet (localStorage + IndexedDB). Sirve para probar o una sucursal sola. Muestra el aviso fijo `#avisoDemo` (no ingresar datos reales).
 - **Con servidor**: si responde `api/estado.php`, la app usa la API. Nada de documentos queda en la tablet; permisos, sesión y bitácora los valida el servidor. Las clases CSS `.local-only` se ocultan en este modo.
 
 ## Estructura
@@ -38,8 +38,9 @@ importar.js       Lee Word, PDF, fotos (OCR), el reporte de inventario (PDF de S
 sw.js             Service worker (funciona sin internet). Subir CACHE ('revision-vN') en cada cambio de archivos estáticos
 api/*.php         Endpoints JSON. Todos parten con require '_init.php'
 servidor/lib.php  Conexión, sesiones en BD, CSRF, permisos, bitácora del servidor, resumen de documentos
-servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 03_fase1.sql (documentos_eliminados y limites, para bases ya creadas), 99_reversa.sql
-servidor/tests/   smoke_api.sh (194 pruebas de la API), navegador_librerias.js (librerías y CSP; con `apache_local.sh` prueba la CSP real de apache.conf), navegador_auditoria.js, navegador_fase0.js (pendientes ante error 500/503 y tablet compartida), navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js, navegador_precios.js, navegador_ciego.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js y gs1_codigos.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
+servidor/sql/     01_esquema.sql (tablas y triggers), 02_usuario_app.sql (permisos mínimos), 03_fase1.sql (documentos_eliminados y limites, para bases ya creadas), 04_fase2.sql (bitacora_tramos y el trigger de borrado por tramos; también en bases nuevas), 99_reversa.sql
+servidor/depurar.php  Conservación (CLI, usuario administrador de la base): archiva la bitácora por tramos, limpia lo vencido. Simula por defecto; --ejecutar aplica
+servidor/tests/   smoke_api.sh (208 pruebas de la API), prueba_sello_depurar.sh (sello, tramos, depurar.php y clave de instalación; usa gcs_falso/ para simular Cloud Storage), navegador_contingencia.js (conteo sin servidor, aviso de demo y marcos), navegador_librerias.js (librerías y CSP; con `apache_local.sh` prueba la CSP real de apache.conf), navegador_auditoria.js, navegador_fase0.js (pendientes ante error 500/503 y tablet compartida), navegador_mapa.js, navegador_ar.js y navegador_ar_simulado.js, simulacion_inventario.js, navegador_guia.js, navegador_colores.js, navegador_precios.js, navegador_ciego.js y navegador_completo.js (Playwright; el completo corre con y sin servidor), ar_matematica.js y gs1_codigos.js (node), spos_pdf.py (PDF de SPOS ficticio), guia_pdf.py (PDF de guía ficticio), mapa_escena.py (rack ficticio), reset_db_local.sh, generar_volumen.php
 ```
 
 ## Patrones
@@ -60,6 +61,11 @@ servidor/tests/   smoke_api.sh (194 pruebas de la API), navegador_librerias.js (
 - **Fotos de evidencia:** la regla de borrado está en `puede_borrar_foto()` (lib.php) y la usan `evidencia.php` (DELETE) y `evid_servidor()` (PUT: una foto que no se puede borrar vuelve a su producto). Se suben solo con el documento no aprobado (el auxiliar, solo con el conteo abierto). Se borran con el documento abierto, o si son propias y de menos de 1 hora. Tope `MAX_FOTOS_DOC`/`MAX_BYTES_DOC`. Al eliminar un documento, la copia va a `documentos_eliminados` (la app solo hace SELECT/INSERT) y las fotos se conservan.
 - **Topes:** `json_in($max)` (2 MB por defecto; documentos 16 MB, maestro 30 MB). `frenar($que, $max, $seg, $suma)` cuenta por persona en la tabla `limites` y responde 429. La app trata el 429 como un 5xx: conserva y reintenta. Las sesiones sin usuario no se guardan (`DbSession::write`). Sin sesión, el CSRF va en la cookie `REVCSRF` (`csrf_token()`); usar siempre `csrf_token()`, nunca `$_SESSION['csrf']` directo.
 - **Librerías:** nada de scripts de CDN nuevos. Se agregan a `vendor/` y a `vendor/LEEME.md`, y la CSP de `index.html` debe coincidir con la de `apache.conf` y `_headers`. `navegador_librerias.js` revisa que no haya bloqueos ni pedidos a otros sitios.
+- **Sello y tramos de la bitácora (Fase 2):** `bitacora_inicio()` (lib.php) dice dónde parte la cadena: después del último tramo de `bitacora_tramos`, con su `hash_fin` como hash anterior. `bitacora_verificar($desde)` revisa por partes (200.000 por llamada; la app sigue con `desde_n`). `api/sello.php` (admin): GET da el sello (`n`, `hash`), POST compara sellos guardados afuera (`verificar_sello()`: n mayor al último = se borraron los últimos; hash distinto = reescrita). `api/sellar.php` lo sube a Cloud Storage (Cloud Scheduler, encabezado `X-Sello-Token` = `SELLO_TOKEN`; sin variables responde 404). Solo `servidor/depurar.php` borra de la bitácora: escribe el archivo (de a 100.000), lo relee, sube, e inserta el tramo y borra en una transacción con `@revision_depurar = 1` (el trigger lo exige, y que el registro esté en un tramo y tenga más de 700 días). Siempre deja el último registro. No cambiar `AUDIT_FIELDS` ni `audit_canon()`.
+- **Conteo de contingencia:** si el servidor no responde al abrir, `abrirContingencia()` (vista `#view-conting`) guarda lecturas a ciegas en `localStorage` (`revision-contingencia`: `{inicio, quien, lecturas:[{c, n, ts}]}`). Tras entrar, `ofrecerContingencia()` las suma a un documento abierto (por código/SKU y el maestro; lo demás como agregado), agrega un tramo (su `ini` = hora de la primera lectura identifica el envío: si el guardado falla, `enviadoA` queda en la contingencia y al volver a entrar se revisa si el servidor ya la tiene) y audita "Subió conteo de contingencia". Lote y vencimiento como en el conteo normal. La cámara usa `abrirCamPrecio(cfg)` con otra configuración (`CAM_CONT`).
+- **Errores 500:** el manejador de lib.php responde un solo JSON con `ref` y escribe en el log `ref=… usuario=… MÉTODO RUTA · detalle`. No responde de nuevo si ya se respondió (`$GLOBALS['__respondio']`, lo pone `out()`).
+- **Contraseñas y sesión:** `hash_clave()`/`clave_rehacer()` (Argon2id, o bcrypt 12); mínimo `MIN_CLAVE` (8). `DbSession` valida que el id exista (`validateId`) y la sesión vence a las `MAX_SESION_SECONDS` (14 h) de `$_SESSION['inicio']`. `SETUP_TOKEN` (si tiene 16+ caracteres) se exige para crear el primer administrador; `estado.php` avisa `requiereClave`. Un intento fallido de entrar se audita con `'anonimo' => true` (no a nombre de la sesión abierta).
+- **Imagen (Dockerfile):** `.dockerignore` es una lista de lo permitido; un archivo nuevo de la app hay que agregarlo ahí. Archivos de root, solo lectura. Fuentes en `vendor/fuentes` (sin Google Fonts en la CSP).
 - **Indicadores de la bitácora:** sin `desde` ni `doc`, se calculan para hoy (`periodo: 'hoy'`), acotados por `ts_ms` y `n`.
 - **Pistola con una ventana abierta:** `ask()` aparta las lecturas rápidas (6+ dígitos + Enter) a `colaCodigos` y las procesa al cerrar. Un campo que debe recibir códigos lleva `data-scan="ok"`.
 
@@ -101,7 +107,9 @@ servidor/tests/   smoke_api.sh (194 pruebas de la API), navegador_librerias.js (
 ```bash
 bash servidor/tests/reset_db_local.sh                 # solo base LOCAL de pruebas
 DB_USER=revision_app DB_PASS=clave_local_pruebas php -S 127.0.0.1:8780 -t . &
-BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (194 pruebas)
+BASE=http://127.0.0.1:8780 bash servidor/tests/smoke_api.sh   # debe decir "0 con falla" (208 pruebas)
+bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 bash servidor/tests/prueba_sello_depurar.sh   # sello y tramos (30 pruebas)
+bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 LOCAL=http://127.0.0.1:8765 node servidor/tests/navegador_contingencia.js
 bash servidor/tests/reset_db_local.sh && node servidor/tests/navegador_auditoria.js   # dos tablets, sesión vencida, etc.
 bash servidor/tests/reset_db_local.sh && BASE=http://127.0.0.1:8780 node servidor/tests/navegador_completo.js   # todo el proceso (también con BASE=http://127.0.0.1:8765, sin servidor)
 # Mapa del rack (ver instrucciones al inicio de servidor/tests/navegador_mapa.js): rack ficticio + video → 0 FALLA

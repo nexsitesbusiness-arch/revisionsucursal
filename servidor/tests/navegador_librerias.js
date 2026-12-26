@@ -76,7 +76,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   if (OCR) ok(/7800000000017/.test(r.ocr) && /PARACETAMOL/i.test(r.ocr), 'Foto: el reconocimiento de texto lee la hoja');
   ok(r.iframeCdn === 'undefined', 'un iframe inyectado no puede cargar librerías de un CDN (la CSP lo bloquea)');
   ok(r.csp.length === 0, 'la CSP no bloqueó nada legítimo ' + r.csp.join(' | '));
-  const permitidos = [/^https:\/\/cdn\.jsdelivr\.net\/npm\/tesseract\.js(-core)?@v?5\.1\.\d\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/@tesseract\.js-data\/spa\//, /^https:\/\/fonts\.(googleapis|gstatic)\.com\//];
+  const permitidos = [/^https:\/\/cdn\.jsdelivr\.net\/npm\/tesseract\.js(-core)?@v?5\.1\.\d\//, /^https:\/\/cdn\.jsdelivr\.net\/npm\/@tesseract\.js-data\/spa\//];
   const otros = [...ext].filter((u) => !permitidos.some((re) => re.test(u)));
   ok(otros.length === 0, 'solo se piden afuera tesseract, su idioma y la tipografía: ' + [...ext].join(' '));
   if (process.env.VER) console.log([...ext].join('\n'));
