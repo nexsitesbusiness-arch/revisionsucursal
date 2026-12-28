@@ -1,7 +1,8 @@
 <?php
 // Pedidos e inventarios. Los permisos se validan aquí, no solo en la app:
 // - Auxiliar: solo lee la lista de productos (sin cantidades del sistema) y guarda su conteo.
-// - QF: además revisa, hace revisiones aleatorias, aprueba y reabre.
+// - QF: crea inventarios de su sucursal y los elimina mientras nadie haya contado; además revisa, hace revisiones
+//   aleatorias, aprueba y reabre (si no está aprobado).
 // - Administrador: todo, incluido crear y eliminar.
 declare(strict_types=1);
 require __DIR__ . '/_init.php';
@@ -469,7 +470,13 @@ if ($m === 'PUT') {
         out(['ok' => true, 'documento' => doc_for_user($srv, $u), 'sinCambios' => true] + ($cierreRechazado ? ['aviso' => 'reabierto'] : []));
     }
     $nv = save_doc($new, $u, $version);
-    if (!$nv) out(['ok' => false, 'error' => 'Otro equipo modificó este documento.', 'conflicto' => true], 409);
+    if (!$nv) {
+        // Otra tablet guardó entre la lectura y el UPDATE: se devuelve el documento actual para que la tablet una sus
+        // cambios y reintente (sin él, la app descartaba lo pendiente).
+        $act = load_doc($id);
+        $vis = $act ? doc_row_to_obj($act) : null;   // se revisa de nuevo que lo pueda ver (pudo cambiar de sucursal)
+        out(['ok' => false, 'error' => 'Otro equipo modificó este documento.', 'conflicto' => true] + ($vis && can_see_doc($u, $vis) ? ['documento' => doc_for_user($vis, $u)] : []), 409);
+    }
     $new['_version'] = $nv;
     // Hitos registrados por el servidor (además del detalle que agrega la app).
     $hito = ['doc_id' => $new['id'] ?? $id, 'doc' => $new['nombre'] ?? null, 'sucursal' => $new['sucursal'] ?? null];

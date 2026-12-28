@@ -234,7 +234,7 @@
         }
       }
       ultima = { cx: ub.cx, cy: ub.cy, t: ub.t };
-      cobertura.push(ub.quad);
+      if (cobertura.length < 2000) cobertura.push(ub.quad); // con tope: la app lleva su propia cobertura
       const nuevas = [];
       for (const { c, x, y, r } of leidos) {
         let inst = null, mejor = Infinity;

@@ -8,17 +8,17 @@ App web para revisar el pedido que llega a la sucursal sin buscar producto por p
    - Word y PDF: se lee la tabla del documento. Si el Word no tiene tabla, se lee línea por línea y se marca para revisar.
    - Foto: la app endereza la imagen, borra las líneas de la tabla y lee el texto. Todo lo leído queda **en amarillo para revisar** y cada dato se puede corregir antes de guardar.
    - La sucursal abre lo recibido con **Abrir pedido recibido** (archivo .pedido) o con el enlace.
-2. **Enviar a la sucursal.** Botón *Compartir enlace* (WhatsApp, correo) o *Descargar archivo*. El pedido viaja comprimido: la sucursal **no ve las cantidades enviadas**.
+2. **Enviar a la sucursal.** Botón *Compartir enlace* (WhatsApp, correo) o *Descargar archivo*. El pedido viaja comprimido. La app no le muestra las cantidades a la sucursal, pero **sin servidor van dentro del enlace** (comprimidas, no cifradas). Para un conteo a ciegas real, usar el modo con servidor.
 3. **Sucursal – contar.** Abre el enlace y cuenta lo que trae la cubeta:
    - Buscador por nombre, código o lote.
    - **📷 Escanear** con la cámara del celular: cada lectura suma 1 (o las unidades que indiques por escaneo, útil para cajas).
-   - Si el código es **DataMatrix / GS1-128** (los que traen lote y vencimiento), la app **lee el lote y verifica** que sea el del pedido. Si no coincide, avisa con sonido y lo registra como “Lote distinto”.
+   - Si el código es **DataMatrix / GS1-128** (los que traen lote y vencimiento), la app **lee el lote y verifica** que sea el del pedido. Si no coincide, lo registra como “Lote distinto”. Solo la QF y el administrador reciben el aviso en el momento; el auxiliar ve solo “registrado”.
    - Si el producto viene en varios lotes y el código no trae lote, pregunta cuál es.
    - Productos que llegaron pero no estaban en el pedido se registran como sobrantes.
    - También sirve un lector de código de barras USB/Bluetooth: se escanea en el buscador.
    - El avance se guarda en el celular; se puede cerrar y seguir después.
    - **Evidencia:** el botón de cámara de cada producto permite indicar un motivo (dañado, vencido, lote distinto…), escribir una nota y sacar o subir fotos.
-4. **Terminé, ver diferencias.** Recién ahí se muestra lo contado vs. lo que debería ser:
+4. **Terminar conteo.** Quien cuenta (auxiliar) ve solo “Conteo finalizado”. La QF o el administrador tocan **Ver diferencias** y ven lo contado vs. lo que debería ser (el selector *Qué mostrar* permite ver todos los productos):
 
    | Producto | Lote | Llegó | Debería ser | Dif. |
    |---|---|---|---|---|
@@ -58,8 +58,8 @@ Al recibir un pedido (o contar un inventario), encender **Colores** en la pantal
 
 - La primera vez la app pide crear el **administrador** (nombre, usuario y contraseña).
 - El administrador crea usuarios desde el menú de usuario → **Usuarios**, con tres roles:
-  - **Administrador:** configura el sistema (usuarios, maestro y costos), carga los pedidos que se despachan a las sucursales y reabre conteos.
-  - **QF:** carga el inventario de su sucursal (reporte de inventario de SPOS en PDF), ve el reporte de desviaciones en orden ABC, hace el recuento y aprueba.
+  - **Administrador:** configura el sistema (usuarios, maestro y costos), carga los pedidos que se despachan a las sucursales y reabre conteos (también los aprobados).
+  - **QF:** carga el inventario de su sucursal (reporte de inventario de SPOS en PDF), ve el reporte de desviaciones en orden ABC, hace el recuento, aprueba y reabre el conteo mientras no esté aprobado.
   - A cada QF y auxiliar se le asigna su **sucursal** (ej. `CL0099 CENTRO`): solo ve y carga documentos de esa sucursal.
   - **Auxiliar:** solo digita cantidades. No ve cantidades del sistema, ni totales, ni si lo que digita coincide. Al finalizar recibe solo un "Conteo finalizado".
 - Las contraseñas nunca se guardan en texto (ver Seguridad).
@@ -147,7 +147,7 @@ En tablets **Android con ARCore** (Chrome), dentro del Mapa del rack aparece **M
 En el reporte, la QF ve cuánto se demoró el conteo y cómo se repartió el tiempo:
 
 - **Inicio, fin y tiempo total**, y cuánto de ese tiempo se estuvo **contando**.
-- **Pausas:** si pasan más de 5 minutos sin registrar nada, se considera pausa. Se ve cuántas hubo y cuánto duró cada una.
+- **Pausas:** el administrador fija en **Ajustes del conteo** cuántos minutos sin registrar se consideran pausa (1 a 30, por defecto 5). Pasado ese tiempo, solo esos primeros minutos cuentan como trabajo y el resto es pausa. Se ve cuántas hubo y cuánto duró cada una.
 - **Tramos:** por ejemplo, *Tramo 1 · 09:00–09:10 · 10 min* → *Pausa de 4 min* → *Tramo 2 · 09:14–09:44 · 30 min*, con una línea de tiempo y quién contó cada tramo.
 
 Esto también queda en el Excel (hoja *Tiempo del conteo*) y en la bitácora.
@@ -214,7 +214,7 @@ Probado con un reporte de inventario real de una sucursal (más de 1.200 product
 
 <img src="docs/capturas/evidencia-dialogo.png" width="420"> <img src="docs/capturas/evidencia-diferencias.png" width="420">
 
-El motivo, la nota y las fotos salen en el reporte de diferencias, en el Excel (columnas Motivo, Nota y Fotos) y al **Compartir** se adjuntan las fotos cuando el equipo lo permite (WhatsApp, correo). Al **Imprimir** el reporte las fotos también aparecen. Las fotos se guardan en el dispositivo y se achican para ocupar poco espacio.
+El motivo, la nota y las fotos salen en el reporte de diferencias, en el Excel (columnas Motivo, Nota y Fotos) y al **Compartir** se adjuntan las fotos cuando el equipo lo permite (WhatsApp, correo). Al **Imprimir** el reporte las fotos también aparecen. Las fotos se achican (máx. 1280 px). Con servidor se guardan en el servidor, sin metadatos, y la copia de la tablet se borra al cerrar sesión. Sin servidor, quedan solo en el equipo.
 
 ## Carga desde una foto
 
@@ -234,8 +234,10 @@ Al cerrar el conteo se registra **quién contó** y la hora de inicio y cierre (
 
 ## Proceso completo (vista en tablet)
 
+> Las capturas son de una versión anterior (noviembre 2026): algunos botones cambiaron de nombre o de lugar. Los nombres del texto son los actuales.
+
 ### 1. Central: cargar y enviar el pedido
-**Paso 1.** Inicio: lista de pedidos. Botón **Cargar pedido nuevo**.
+**Paso 1.** Inicio: lista de pedidos. Botón **Nuevo pedido** (administrador).
 
 <img src="docs/capturas/01-inicio.png" width="420">
 **Paso 2.** Se sube el Excel/CSV. La central ve producto, lote, precio y cantidad. **Guardar pedido**.
@@ -246,7 +248,7 @@ Al cerrar el conteo se registra **quién contó** y la hora de inicio y cierre (
 <img src="docs/capturas/03-central-enviar.png" width="420">
 
 ### 2. Sucursal: contar lo que llegó
-**Paso 4.** La sucursal abre el enlace y toca **Comenzar conteo**.
+**Paso 4.** La sucursal abre el enlace y toca **Contar pedido** (en un inventario, **Contar inventario**).
 
 <img src="docs/capturas/04-sucursal-abre-enlace.png" width="420">
 **Paso 5.** Lista de productos **sin las cantidades enviadas**; todo empieza en 0.
@@ -261,7 +263,7 @@ Al cerrar el conteo se registra **quién contó** y la hora de inicio y cierre (
 **Paso 8.** Código DataMatrix/GS1 con lote: la app lee el lote y confirma que es el correcto.
 
 <img src="docs/capturas/08-sucursal-datamatrix-lote-ok.png" width="420">
-**Paso 9.** Lote distinto al del pedido: alerta roja con sonido; queda registrado como diferencia.
+**Paso 9.** Lote distinto al del pedido: queda registrado como diferencia. La alerta roja con sonido solo la ven la QF y el administrador.
 
 <img src="docs/capturas/09-sucursal-lote-incorrecto.png" width="420">
 **Paso 10.** Mismo producto en varios lotes y código sin lote: la app pregunta cuál es.
@@ -270,15 +272,15 @@ Al cerrar el conteo se registra **quién contó** y la hora de inicio y cierre (
 **Paso 11.** Avance: verde = contado, naranja = llegó y no estaba en el pedido.
 
 <img src="docs/capturas/11-sucursal-conteo-avanzado.png" width="420">
-**Paso 12.** **Terminé, ver diferencias**: avisa cuántos productos quedan en 0 y cierra el conteo.
+**Paso 12.** **Terminar conteo**: avisa cuántos productos quedan en 0 y cierra el conteo. El auxiliar ve solo “Conteo finalizado”.
 
 <img src="docs/capturas/12-sucursal-confirmar-fin.png" width="420">
 
 ### 3. Resultado: diferencias
-**Paso 13.** Diferencias: **Llegó** vs **Debería ser** (ej. Paracetamol 20 und / 30 und → −10).
+**Paso 13.** La QF o el administrador tocan **Ver diferencias**: **Llegó** vs **Debería ser** (ej. Paracetamol 20 und / 30 und → −10).
 
 <img src="docs/capturas/13-diferencias.png" width="420">
-**Paso 14.** Desmarcando *Solo con diferencias* se ven también los correctos.
+**Paso 14.** En el selector *Qué mostrar*, la opción *Todos los productos* muestra también los correctos.
 
 <img src="docs/capturas/14-diferencias-todo.png" width="420">
 **Paso 15.** Tablet en horizontal. Exportar a Excel/CSV, imprimir o compartir por WhatsApp.
@@ -287,7 +289,7 @@ Al cerrar el conteo se registra **quién contó** y la hora de inicio y cierre (
 
 ## Publicación
 
-- **Demo sin servidor (GitHub Pages):** en GitHub, **Settings → Pages → Source: GitHub Actions**. Cada cambio en la rama principal (hoy `ccr-0c4907b3-s710t3`) se publica solo, si pasan todas las pruebas. Solo se publican los archivos de la app, no el servidor ni la documentación.
+- **Demo sin servidor (GitHub Pages):** en GitHub, **Settings → Pages → Source: GitHub Actions**. Cada cambio en la rama principal (hoy `ccr-0c4907b3-s710t3`) se publica solo, si pasan las pruebas automáticas (API y navegador, con y sin servidor, incluidos el mapa del rack y AR). Solo se publican los archivos de la app, no el servidor ni la documentación.
 - **Uso real con servidor (Google Cloud Run + Cloud SQL):** paso a paso en [`DEPLOY.md`](DEPLOY.md).
 - La cámara solo funciona con `https://` o en `localhost`.
 
@@ -305,6 +307,6 @@ Probado con 50 inventarios de 1.219 productos y 100.000 registros de bitácora, 
 
 - **Sin servidor**, los datos se guardan en cada tablet y la central recibe el resultado por Excel o WhatsApp. Con servidor todo queda centralizado.
 - Los códigos EAN-13 normales no traen lote ni vencimiento; para verificarlos automáticamente hace falta el DataMatrix/GS1 de la caja.
-- Leer Word, PDF y fotos requiere internet la primera vez (se descarga el lector). Las fotos de hojas se leen bien si están derechas, enfocadas y con buena luz; siempre conviene revisar.
+- Leer fotos de hojas (OCR) requiere internet la primera vez (se descarga el lector, ~15 MB). Word y PDF van incluidos en la app. Las fotos de hojas se leen bien si están derechas, enfocadas y con buena luz; siempre conviene revisar.
 - Word antiguo (.doc) no se lee: hay que guardarlo como .docx.
 - Los costos de prueba son ficticios: falta el archivo real de costos para el orden ABC por valor.

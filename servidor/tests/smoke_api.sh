@@ -370,6 +370,27 @@ check "Las fotos de evidencia no quedan en la caché del navegador" "$(grep -c "
 call admin POST bitacora.php '{"eventos":[{"accion":"Acción solo de la central xyz"}]}' >/dev/null
 check "La QF no ve en los filtros acciones de otras sucursales" "$(call qf4 GET 'bitacora.php?opciones=1' >/dev/null; grep -c 'solo de la central xyz' "$T/out")" 0
 check "…el admin sí" "$(call admin GET 'bitacora.php?opciones=1' >/dev/null; grep -c 'solo de la central xyz' "$T/out")" 1
+# La bitácora de la QF se arma con dos consultas (por persona y por documento) unidas: nada repetido y lo mismo que con OR.
+call admin POST bitacora.php '{"eventos":[{"accion":"Revisó producto","docId":"dup0001","detalle":"marca unica qf-union"}]}' >/dev/null
+call qf4 GET 'bitacora.php?limite=5000' >/dev/null
+check "Bitácora de la QF: sin registros repetidos" "$(jq '[.registros[].n] | (length - (unique | length))' "$T/out")" 0
+check "…incluye lo que hizo el admin en un documento de su sucursal" "$(jq '[.registros[] | select(.detalle == "marca unica qf-union")] | length' "$T/out")" 1
+check "…no incluye lo del admin sin documento" "$(jq '[.registros[] | select(.accion == "Acción solo de la central xyz")] | length' "$T/out")" 0
+check "…ordenada del más nuevo al más antiguo" "$(jq '[.registros[].n] | . == (sort | reverse)' "$T/out")" true
+# Dos tablets guardan a la vez con la misma versión: todo 409 trae el documento actual (la tablet une y reintenta).
+call admin GET 'documentos.php?id=dup0001' >/dev/null; V=$(jq -r .documento._version "$T/out"); CA=$(csrf admin); CX=$(csrf aux)
+for k in 1 2 3 4 5 6 7 8; do
+  if [ $((k % 2)) = 0 ]; then S=admin; C=$CA; else S=aux; C=$CX; fi
+  curl -s -o "$T/carrera$k" -w "%{http_code}" -b "$T/$S" -X PUT -H "Content-Type: application/json" -H "X-CSRF-Token: $C" "$BASE/api/documentos.php?id=dup0001" --data "{\"version\":$V,\"documento\":{\"counts\":{\"i1\":$((10+k))}}}" > "$T/carrera$k.st" &
+done; wait
+# (php -S atiende de a uno: aquí casi siempre choca en la revisión de versión. El choque justo en el UPDATE se probó
+# aparte con un servidor de 8 procesos; ver AUDITORIA_FINAL/05.)
+check "Guardados simultáneos: solo uno gana" "$(cat "$T"/carrera?.st | grep -o 200 | wc -l | tr -d ' ')" 1
+check "…y cada choque (409) trae el documento actual" "$(for k in 1 2 3 4 5 6 7 8; do [ "$(cat "$T/carrera$k.st")" = 409 ] && jq -r 'has("documento")' "$T/carrera$k"; done | sort -u | tr -d '\n')" true
+if command -v mysql >/dev/null && mysql -uroot -e 'select 1' revision >/dev/null 2>&1; then
+  QFID=$(mysql -uroot -N revision -e "SELECT id FROM usuarios WHERE usuario='carla'")
+  check "…el total de los indicadores coincide con SQL" "$(call qf4 GET 'bitacora.php?limite=1&desde=2000-01-01' >/dev/null; jq '.stats.registros|tonumber' "$T/out")" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM bitacora WHERE (usuario_id IN (SELECT id FROM usuarios WHERE sucursal LIKE 'CL0099%' OR id='$QFID') OR doc_id IN (SELECT id FROM documentos WHERE sucursal LIKE 'CL0099%')) AND n < (SELECT MAX(n) FROM bitacora)")"
+fi
 if command -v mysql >/dev/null && mysql -uroot -e 'select 1' revision >/dev/null 2>&1; then
   curl -s -o /dev/null -b 'REVSESS=atacantefijo1234567890abcdefABCD' "$BASE/api/sesion.php"
   check "Un identificador de sesión elegido por el cliente no se guarda" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM sesiones WHERE id='atacantefijo1234567890abcdefABCD' OR id=SHA2('atacantefijo1234567890abcdefABCD', 256)")" 0
@@ -398,6 +419,14 @@ check "…y la exportación queda una sola vez en la bitácora (no por página)"
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429
+echo "Pruebas de seguridad controladas (texto de ataque en filtros e identificadores):"
+for q in "texto=%27%20OR%201%3D1%20--%20" "accion=%27%20OR%20%271%27%3D%271" "doc=x%27%20UNION%20SELECT%201--" "usuario=%22%3E%3Cscript%3E" "texto=%25" "texto=_"; do
+  st=$(call qf4 GET "bitacora.php?limite=50&$q"); n=$(jq '.registros | length' "$T/out" 2>/dev/null)
+  case "$q" in texto=%25|texto=_) check "Bitácora con '$q': responde 200" "$st" 200 ;; *) check "Bitácora con '$q': responde 200 sin registros" "$st:$n" "200:0" ;; esac
+done
+check "Un % en el texto se busca literal (no comodín)" "$(call admin GET 'bitacora.php?limite=50&texto=%25%25%25zz' >/dev/null; jq '.registros | length' "$T/out")" 0
+check "Foto con id de ruta (../) no se sirve" "$(call admin GET 'evidencia.php?id=..%2F..%2Fservidor%2Flib.php')" 404
+check "Documento con id de ruta no existe" "$(call admin GET 'documentos.php?id=..%2F..%2Fetc%2Fpasswd')" 404
 check "Logout" "$(call qf POST logout.php)" 200
 check "Tras salir no hay acceso" "$(call qf GET documentos.php)" 401
 echo; echo "Resultado: $ok OK, $ko con falla"

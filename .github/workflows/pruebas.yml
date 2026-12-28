@@ -41,6 +41,8 @@ jobs:
           command -v mysql || (sudo apt-get update && sudo apt-get install -y mariadb-client)
           command -v apache2 || (sudo apt-get update && sudo apt-get install -y apache2)
           python3 -c "import reportlab, PIL" 2>/dev/null || (sudo apt-get update && sudo apt-get install -y python3-reportlab python3-pil)
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] || (sudo apt-get update && sudo apt-get install -y fonts-dejavu-core)
           npm install --no-save --no-audit --no-fund playwright@1.63.0
           npx playwright install --with-deps chromium
           php -v | head -1; mysql -e 'SELECT VERSION()'
@@ -78,6 +80,13 @@ jobs:
           corre simulacion X=1 node servidor/tests/simulacion_inventario.js
           corre gs1 X=1 node servidor/tests/gs1_codigos.js
           corre ar_matematica X=1 node servidor/tests/ar_matematica.js
+          # Mapa del rack y modo AR: rack ficticio y video de cámara simulada (sin servidor).
+          RACK=$(mktemp -d); python3 servidor/tests/mapa_escena.py "$RACK" 11 > /dev/null && ffmpeg -loglevel error -framerate 5 -i "$RACK/f%03d.jpg" -pix_fmt yuv420p "$RACK/video.y4m" || { echo "FALLA preparar el rack ficticio"; fallas=$((fallas+1)); }
+          corre mapa_contar D="$RACK" node servidor/tests/navegador_mapa.js
+          corre mapa_guia D="$RACK" MODO=guia node servidor/tests/navegador_mapa.js
+          corre ar X=1 node servidor/tests/navegador_ar.js
+          RACKAR=$(mktemp -d); python3 servidor/tests/mapa_escena.py "$RACKAR" 11 normal ar > /dev/null || { echo "FALLA preparar el rack AR"; fallas=$((fallas+1)); }
+          corre ar_simulado D="$RACKAR" node servidor/tests/navegador_ar_simulado.js
           echo "Pruebas con falla: $fallas"
           [ "$fallas" -eq 0 ]
       - name: Registros (si algo falló)

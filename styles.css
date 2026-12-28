@@ -381,7 +381,6 @@ tr.revisar td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 .abc.C { background: var(--surface-2); color: var(--muted); border: 1px solid var(--rule); }
 .abc-v { display: flex; gap: 6px; flex-wrap: wrap; font-size: 18px !important; }
 .abc-v .abc { height: 32px; font-size: 15px; }
-input.rec { width: 84px; margin: 0; text-align: right; padding: 7px 10px; font-weight: 700; }
 tr.verified td { background: color-mix(in srgb, var(--ok-soft) 45%, transparent); }
 .big-pill { font-size: 13px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px; }
 .big-pill svg.ic { width: 15px; height: 15px; }

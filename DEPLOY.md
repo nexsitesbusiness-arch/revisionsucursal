@@ -12,7 +12,7 @@ La app detecta sola si hay servidor (`api/estado.php`). No hay que cambiar nada 
 ## 1. Sin servidor: GitHub Pages
 
 1. En GitHub: **Settings → Pages → Source: GitHub Actions**.
-2. Cada cambio en la **rama principal** del repositorio publica la app en `https://<usuario>.github.io/revisionsucursal/`, si pasan las pruebas. Hoy la rama principal es `ccr-0c4907b3-s710t3` (la que GitHub muestra por defecto); `main` quedó atrás y no se publica.
+2. Cada cambio en la **rama principal** del repositorio publica la app en `https://<usuario>.github.io/revisionsucursal/`, si pasan las pruebas. Hoy la rama principal es `ccr-0c4907b3-s710t3` (la que GitHub muestra por defecto); También se publica con cada cambio en `main` (`.github/workflows/pages.yml`).
 3. La demo muestra arriba un aviso fijo: es para probar, sin respaldo ni control central. **No ingresar datos reales** (maestro, reportes de SPOS, guías).
 
 ## 1b. Sin servidor: Cloudflare Pages (sirve con repositorio privado, gratis)
@@ -87,7 +87,7 @@ gcloud run deploy revision --source . --region=southamerica-west1 \
 ```
 
 - `--network/--subnet/--vpc-egress` (salida directa a la VPC) dejan que Cloud Run llegue a la base por su IP privada.
-- `SETUP_TOKEN` es la **clave de instalación**: mientras no exista el primer administrador, solo quien la conoce puede crearlo (así nadie se adelanta al abrir la URL pública). Crearla antes del primer despliegue: `openssl rand -hex 24 | tr -d '\n' | gcloud secrets create revision-setup-token --data-file=-`, dar acceso a la cuenta de servicio igual que con `revision-db-pass` y leerla una vez con `gcloud secrets versions access latest --secret=revision-setup-token` para crear el administrador. Sin `SETUP_TOKEN` (pruebas locales) no se pide.
+- `SETUP_TOKEN` es la **clave de instalación**: mientras no exista el primer administrador, solo quien la conoce puede crearlo (así nadie se adelanta al abrir la URL pública). Crearla antes del primer despliegue: `openssl rand -hex 24 | tr -d '\n' | gcloud secrets create revision-setup-token --data-file=-`, dar acceso a la cuenta de servicio igual que con `revision-db-pass` y leerla una vez con `gcloud secrets versions access latest --secret=revision-setup-token` para crear el administrador. Sin `SETUP_TOKEN`, o con menos de 16 caracteres, no se pide (solo para pruebas locales): usar siempre la generada con `openssl rand -hex 24`.
 - La imagen solo copia los archivos de la app (`.dockerignore` es una lista de lo permitido); un archivo dejado por error en la carpeta no se publica. Los archivos quedan de `root`, solo lectura para Apache.
 
 `--allow-unauthenticated` permite abrir la app desde las tablets; el acceso a los datos lo controla el inicio de sesión de la app. `--max-instances` también limita el gasto si alguien satura la app.
@@ -107,7 +107,7 @@ Abrir la URL de Cloud Run: la app pide **crear el administrador** y la **clave d
 **Revisar la IP en la bitácora (después de cada cambio de `apache.conf`):** entrar desde una tablet y abrir la bitácora. En "Inicio de sesión", la IP debe ser la pública de la sucursal, no una `169.254.…`.
 
 - Si aparece `169.254.…` (o cualquier IP interna de Google), el balanceador usa otra red: agregarla en `RemoteIPInternalProxy` de `servidor/apache.conf`.
-- Mientras tanto, el bloqueo por IP queda desactivado solo (para no bloquear a todos). Siguen activos el bloqueo por usuario y el tope por cuenta.
+- Mientras tanto, se desactivan solos el bloqueo por IP y el tope de 120 intentos por minuto (para no bloquear a todos). Siguen activos el bloqueo por usuario y el tope por cuenta.
 - La configuración solo confía en el balanceador: una IP escrita a mano en `X-Forwarded-For` se ignora (probado con Apache 2.4 y `mod_remoteip`).
 
 ### 2.5 Respaldos
@@ -144,7 +144,7 @@ Con el resumen en `NULL`, la lista lo calcula desde los datos del documento. Ano
 | Fotos de evidencia | 200 por minuto por persona; 150 fotos y 250 MB por documento | 429 / 413 |
 | Bitácora desde la tablet | 10.000 eventos por hora por persona | 429 (la tablet reintenta) |
 | Guía de despacho (Acepta) | 30 por minuto por persona | 429 |
-| Inicio de sesión | 120 por minuto por equipo (o red IPv6 /64), más los bloqueos por cuenta y por equipo | 429 |
+| Inicio de sesión | 120 por minuto por equipo (o red IPv6 /64), solo si la IP es la del cliente; más los bloqueos por cuenta y por equipo | 429 |
 | Contraseñas | 8 caracteres o más, no las comunes, distinta de la actual; se guardan con Argon2id | 400 |
 | Sesión | se cierra a los 30 min sin uso y a las 14 horas de haber entrado | 401 |
 
@@ -198,18 +198,22 @@ La política de privacidad dice que la bitácora se conserva 2 años. Como la bi
    ```
    Aun con `DELETE`, el trigger solo deja borrar registros de un tramo ya archivado, con más de 700 días, y si el script lo pide. Así, ni con este usuario se puede borrar lo reciente inventando un tramo.
    El script archiva de a 100.000 registros por tramo; cada archivo se escribe, se asegura en el disco y se vuelve a leer antes de borrar, y el tramo y el borrado van en una sola transacción (si algo falla, la base queda como estaba).
-2. Un **trabajo de Cloud Run** con la misma imagen, una vez al mes. Primero en simulación (sin `--ejecutar`) para ver qué haría:
+2. Un **trabajo de Cloud Run** con la misma imagen, una vez al mes. Se crea primero en simulación (sin `--ejecutar`) para ver qué haría:
    ```bash
    gcloud run jobs create revision-depurar --region=southamerica-west1 --image=IMAGEN_DEL_SERVICIO --service-account=$SA \
      --network=default --subnet=default --vpc-egress=private-ranges-only --set-cloudsql-instances=PROYECTO:southamerica-west1:revision-db \
      --set-env-vars=DB_SOCKET=/cloudsql/PROYECTO:southamerica-west1:revision-db,DB_NAME=revision,DB_USER=revision_depurar \
      --set-secrets=DB_PASS=revision-depurar-pass:latest \
-     --command=php --args=servidor/depurar.php,--ejecutar,--archivos=/tmp,--bucket=BUCKET-SELLOS
+     --command=php --args=servidor/depurar.php,--archivos=/tmp,--bucket=BUCKET-SELLOS
    gcloud run jobs execute revision-depurar --region=southamerica-west1
    ```
+   Revisado lo que haría (en el registro del trabajo), activarlo de verdad:
+   ```bash
+   gcloud run jobs update revision-depurar --region=southamerica-west1 --args=servidor/depurar.php,--ejecutar,--archivos=/tmp,--bucket=BUCKET-SELLOS
+   ```
    (`IMAGEN_DEL_SERVICIO`: la que muestra `gcloud run services describe revision --region=southamerica-west1 --format='value(spec.template.spec.containers[0].image)'`.)
-3. Qué más limpia: copias de documentos eliminados de más de 2 años, usuarios eliminados (se anonimizan: nombre, usuario y clave), sesiones, topes e intentos de inicio de sesión vencidos. Los **documentos aprobados** solo si se agrega `--documentos` (decisión de la empresa: pueden tener otro plazo legal).
-4. **Revisar un tramo archivado:** bajar el archivo del bucket (`tramos/bitacora_DESDE-HASTA.jsonl`) y correr `php servidor/depurar.php --verificar-archivo=ARCHIVO` con acceso a la base: revisa la cadena del archivo y que coincida con lo guardado en `bitacora_tramos`.
+3. Qué más limpia: copias de documentos eliminados de más de 2 años **con sus fotos**, usuarios eliminados (se anonimizan nombre, usuario y sucursal; la clave ya se borró al eliminarlos), sesiones, topes e intentos de inicio de sesión vencidos. Los **documentos aprobados** solo si se agrega `--documentos` (decisión de la empresa: pueden tener otro plazo legal).
+4. **Revisar un tramo archivado:** bajar el archivo del bucket (`tramos/bitacora_DESDE-HASTA_AAAAMMDD-HHMMSS.jsonl`) y correr `php servidor/depurar.php --verificar-archivo=ARCHIVO` con acceso a la base: revisa la cadena del archivo y que coincida con lo guardado en `bitacora_tramos`.
 
 Todo queda en la bitácora ("Servidor: tramo de la bitácora archivado", "Servidor: depuración por plazo de conservación").
 
@@ -228,11 +232,11 @@ Las librerías de `vendor/` se revisan solas una vez al mes contra la base de av
 
 ## 3. Pruebas antes de cada publicación
 
-**En GitHub (automático):** `.github/workflows/pruebas.yml` corre todas las pruebas (API y navegador, con y sin servidor) en cada pull request y antes de publicar la demo; si una falla, la demo no se publica. Conviene, en **Settings** del repositorio:
+**En GitHub (automático):** `.github/workflows/pruebas.yml` corre las pruebas de API y navegador, con y sin servidor (incluidos el mapa del rack y el modo AR simulado), en cada pull request y antes de publicar la demo; si una falla, la demo no se publica. Conviene, en **Settings** del repositorio:
 
 - **Branches → Branch protection** (o *Rulesets*) en la rama principal: exigir pull request y que pase "Pruebas"; sin push forzado.
 - **Code security → Secret scanning** y **Push protection**: avisan o bloquean si se sube una clave.
-- **Dependabot alerts** y **Dependabot security updates** (las librerías de `vendor/` se revisan a mano, ver `vendor/LEEME.md`).
+- **Dependabot alerts** y **Dependabot security updates** (las de `vendor/` las revisa `.github/workflows/avisos.yml` contra OSV una vez al mes; la actualización es manual, ver `vendor/LEEME.md`).
 
 **En local:**
 

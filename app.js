@@ -296,6 +296,11 @@
         if (n && (hayCambiosDeConteo(n) || !n.finishedAt !== !srv.finishedAt || !n.verifiedAt !== !srv.verifiedAt || n.revisionIni !== srv.revisionIni || JSON.stringify(n.review || {}) !== JSON.stringify(srv.review || {}))) return syncDoc(id);
         keepPending();
         return true;
+      } else if (e.status === 409 && e.data && e.data.conflicto) {
+        // Choque sin el documento actual: se conserva y se reintenta; la respuesta siguiente trae el documento y se
+        // unen los cambios. Nunca se descarta lo contado por un choque.
+        keepPending();
+        syncTimers.set(id, setTimeout(() => syncDoc(id), 2000));
       } else if (e.offline) {
         setSyncState('Sin conexión: los cambios quedan guardados en este equipo y se enviarán al volver la señal.');
         syncTimers.set(id, setTimeout(() => syncDoc(id), 15000));
@@ -495,10 +500,12 @@
   // Registra una acción del usuario actual. Nunca incluye contraseñas.
   // Con servidor, estas acciones las registra el propio servidor (no se duplican).
   const SERVER_LOGGED = new Set(['Inicio de sesión', 'Cierre de sesión', 'Inicio de sesión fallido', 'Inicio de sesión bloqueado', 'Configuró la app y creó el administrador',
-    'Creó usuario', 'Editó usuario', 'Eliminó usuario', 'Cambió su contraseña', 'Cambió la contraseña de otro usuario', 'Vio la bitácora', 'Sesión cerrada por inactividad', 'Cambió los ajustes']);
+    'Creó usuario', 'Editó usuario', 'Eliminó usuario', 'Cambió su contraseña', 'Cambió la contraseña de otro usuario', 'Vio la bitácora', 'Sesión cerrada por inactividad', 'Cambió los ajustes',
+    'Intento de ver la bitácora']);
   const QUEUE_KEY = 'revision-bitacora-cola';
   let auditQueue = (() => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY)) || []; } catch (e) { return []; } })();
   let flushTimer = null;
+  let auditLote = 200; // eventos por envío (baja a la mitad si el servidor responde 413)
   function audit(accion, extra = {}) {
     const o = extra.doc === undefined && current ? current : null;
     const e = Object.assign({
@@ -521,15 +528,29 @@
     if (!SERVER || !me || !auditQueue.length) return;
     // El servidor registra cada evento a nombre de quien tiene la sesión: por eso solo se envían
     // los eventos propios. Los de otra persona esperan a que ella vuelva a entrar en este equipo.
-    const batch = auditQueue.filter((e) => e.usuarioId === me.id).slice(0, 200);
+    const batch = auditQueue.filter((e) => e.usuarioId === me.id).slice(0, auditLote);
     if (!batch.length) return;
     try {
       await api('bitacora.php', { method: 'POST', body: { eventos: batch } });
+      auditLote = 200;
       const sent = new Set(batch);
       auditQueue = auditQueue.filter((e) => !sent.has(e));
       try { localStorage.setItem(QUEUE_KEY, JSON.stringify(auditQueue)); } catch (x) { /* sin almacenamiento */ }
       if (auditQueue.some((e) => e.usuarioId === me.id)) flushTimer = setTimeout(flushAudit, 300);
-    } catch (err) { if (err.status !== 401) flushTimer = setTimeout(flushAudit, 20000); }
+    } catch (err) {
+      if (err.status === 413 && batch.length > 1) {
+        // Lote demasiado grande: se reintenta con la mitad (no se pierde nada).
+        auditLote = Math.max(1, Math.floor(batch.length / 2));
+        flushTimer = setTimeout(flushAudit, 300);
+      } else if (err.status >= 400 && err.status < 500 && ![401, 408, 429].includes(err.status)) {
+        // El servidor rechazó el lote (400, o un solo evento de más de 2 MB): reenviarlo para siempre trancaría lo que
+        // viene detrás. Se descarta.
+        const sent = new Set(batch);
+        auditQueue = auditQueue.filter((e) => !sent.has(e));
+        try { localStorage.setItem(QUEUE_KEY, JSON.stringify(auditQueue)); } catch (x) { /* sin almacenamiento */ }
+        if (auditQueue.some((e) => e.usuarioId === me.id)) flushTimer = setTimeout(flushAudit, 300);
+      } else if (err.status !== 401) flushTimer = setTimeout(flushAudit, 20000);
+    }
   }
   // Tiempo en pantallas de trabajo (conteo y reporte): se registra al salir.
   let viewTimer = null;
@@ -1276,9 +1297,11 @@
     }
     return blob;
   }
+  // Quita una foto. Con servidor devuelve la promesa: si el servidor no deja borrarla (de otra persona, o propia de más
+  // de 1 hora con el documento cerrado), rechaza con el error y quien llama la devuelve a su producto.
   function delPhoto(id) {
     Fotos.del(id);
-    if (SERVER) api('evidencia.php?id=' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => {});
+    return SERVER ? api('evidencia.php?id=' + encodeURIComponent(id), { method: 'DELETE' }) : Promise.resolve();
   }
   async function photoUrl(id) {
     if (!photoUrls.has(id)) {
@@ -1355,8 +1378,22 @@
     $('#evGal').onchange = add;
     draw();
     const r = await p;
-    if (r.value !== 'ok') { nuevas.forEach((fid) => delPhoto(fid)); return; }
-    ev.fotos.filter((fid) => !fotos.includes(fid)).forEach((fid) => delPhoto(fid));
+    if (r.value !== 'ok') { nuevas.forEach((fid) => delPhoto(fid).catch(() => {})); return; }
+    const docId = current.id;
+    ev.fotos.filter((fid) => !fotos.includes(fid)).forEach((fid) => delPhoto(fid).catch((err) => {
+      // Solo si el servidor la negó (403). Sin señal o 5xx: el servidor la devuelve al guardar si no se puede borrar.
+      if (!err || err.status !== 403) return;
+      // Vuelve a su producto (igual que hará el servidor al guardar) y se avisa. Se busca el documento por su id:
+      // la persona pudo cambiar de documento o la copia pudo reemplazarse al unir cambios de otra tablet.
+      const d = getOrder(docId);
+      if (d) {
+        d.evid = d.evid || {};
+        const e2 = d.evid[id] || (d.evid[id] = { motivo: '', nota: '', fotos: [] });
+        if (!e2.fotos.includes(fid)) { e2.fotos.push(fid); scheduleSync(d); }
+      }
+      flash(`${ic('alert')}<span>${esc(err.message || 'No se pudo quitar la foto.')}</span>`, 'err');
+      if (current && current.id === docId && !$('#view-count').hidden) renderCount();
+    }));
     const next = { motivo: r.fields.motivo || '', nota: (r.fields.nota || '').trim(), fotos };
     if (!next.motivo && !next.nota && !fotos.length) delete current.evid[id];
     else current.evid[id] = next;
@@ -3728,7 +3765,7 @@
   function fichaPrecio(p, gs1) {
     const ext = [p.ean && `Código de barras <span class="mono">${esc(p.ean)}</span>`, p.sku && `Material <span class="mono">${esc(p.sku)}</span>`, p.unidad && `Unidad ${esc(p.unidad)}`, p.grupo && esc(p.grupo)].filter(Boolean).join(' · ');
     const lote = isStaff() && gs1 && (gs1.lote || gs1.vencimiento) ? `<p class="small">${gs1.lote ? `Lote <b class="mono">${esc(gs1.lote)}</b>` : ''}${gs1.lote && gs1.vencimiento ? ' · ' : ''}${gs1.vencimiento ? `vence ${esc(fmtDay(gs1.vencimiento))}` : ''}</p>` : '';
-    return `<div class="card precio-card" data-ok="1">
+    return `<div class="card precio-card">
       <div class="precio-nombre">${esc(p.nombre || 'Producto sin nombre')}</div>
       ${p.venta > 0 ? `<div class="precio-valor">${clp(p.venta)}</div><div class="small muted">Precio de venta</div>` : '<div class="precio-sin">Sin precio de venta cargado</div>'}
       <p class="small muted precio-ext">${ext}</p>${lote}
@@ -4010,7 +4047,11 @@
   let logRows = [];
   let logLimit = 200;
   async function renderLog(filter = {}) {
-    if (!isStaff()) { audit('Intento de ver la bitácora', { resultado: 'denegado' }); return renderHome(); }
+    if (!isStaff()) {
+      // Con servidor el intento lo registra el servidor (la tablet no puede escribir esa acción): se le pide la bitácora y la niega.
+      if (SERVER) api('bitacora.php?limite=1').catch(() => {}); else audit('Intento de ver la bitácora', { resultado: 'denegado' });
+      return renderHome();
+    }
     const fromDoc = filter.docId ? current : null;
     current = fromDoc;
     show('log', 'Bitácora');
@@ -4224,9 +4265,11 @@
         <p>El empleador que usa esta app (por ejemplo, la cadena de farmacias) es el responsable de los datos. Contacto para ejercer derechos: <b>[completar correo o área responsable]</b>.</p>
         <h4>Qué datos se registran</h4>
         <ul>
-          <li>De cada usuario: nombre, usuario, rol y sucursal. La contraseña se guarda cifrada y nadie puede verla.</li>
+          <li>De cada usuario: nombre, usuario, rol y sucursal. La contraseña se guarda como una huella irreversible (hash): nadie puede verla.</li>
           <li>Actividad en la app (bitácora): inicios y cierres de sesión, documentos abiertos, cantidades registradas, revisiones y su tiempo, revisiones aleatorias, exportaciones y cambios de administración, con fecha, hora y equipo${SERVER ? ', y la dirección IP' : ''}.</li>
-          <li>Fotos de evidencia de productos, cuando el usuario las toma.</li>
+          <li>Fotos de evidencia de productos, cuando el usuario las toma${SERVER ? ' (se guardan sin ubicación ni datos del equipo)' : ''}.</li>
+          <li>En un conteo sin conexión, el nombre que declara quien cuenta.</li>
+          ${SERVER ? '<li>Una copia de cada documento eliminado, para poder recuperarlo.</li>' : ''}
         </ul>
         <p>No se registran datos sensibles (salud, biometría ni datos bancarios).</p>
         <h4>Para qué se usan</h4>
@@ -4234,7 +4277,8 @@
         <h4>Quién puede verlos</h4>
         <p>La bitácora solo la ven los administradores y los químicos farmacéuticos (QF). Los auxiliares no ven la actividad de otros.</p>
         <h4>Dónde se guardan y por cuánto tiempo</h4>
-        <p>${SERVER ? 'En el servidor central de la empresa (Google Cloud), con acceso restringido y respaldos.' : 'En este equipo (navegador).'} Plazo de conservación: ${CONSERVACION}.</p>
+        ${SERVER ? `<p>En el servidor central de la empresa (Google Cloud), con acceso restringido y respaldos. Bitácora y copias de documentos eliminados: ${CONSERVACION}; lo vencido se archiva o borra con el proceso de conservación que programa el administrador del sistema. Documentos aprobados y sus fotos: <b>[plazo a definir por la empresa]</b>.</p>`
+          : '<p>En este equipo (navegador). Quedan aquí hasta que se borren los datos del navegador o el administrador elimine los documentos: este modo no borra nada por plazo.</p>'}
         <h4>Tus derechos</h4>
         <p>Puedes pedir acceso a tus datos, su rectificación, supresión, oposición, portabilidad o bloqueo. El administrador puede exportar todos tus datos desde Usuarios → Datos. Los registros de la bitácora no se modifican, porque son prueba de lo ocurrido; si algo es incorrecto, se deja constancia con un registro nuevo.</p>
       </div>`,

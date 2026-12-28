@@ -1,6 +1,6 @@
 # Librerías incluidas en la app
 
-Se sirven desde la misma app: no dependen de un CDN y la CSP limita los scripts a `'self'`. El lector de códigos (`zxing/`) y OpenCV (`opencv/`) tienen su propio LEEME.
+Se sirven desde la misma app: no dependen de un CDN y la CSP limita los scripts a `'self'` (más `'wasm-unsafe-eval'` para los lectores en WebAssembly) y a las rutas de tesseract (ver abajo). El lector de códigos (`zxing/`) y OpenCV (`opencv/`) tienen su propio LEEME.
 
 Al actualizar una: reemplazar el archivo, actualizar esta tabla y `importar.js`/`index.html`, subir `CACHE` en `sw.js` y correr `servidor/tests/navegador_librerias.js` (también comprueba la CSP).
 
@@ -14,4 +14,6 @@ Al actualizar una: reemplazar el archivo, actualizar esta tabla y `importar.js`/
 | `vendor/fuentes/roboto-latin.woff2` | Roboto (variable, 100 a 900), subconjunto latino | fonts.gstatic.com/s/roboto/v51 (el mismo archivo que servía Google Fonts) | SIL OFL 1.1 (`vendor/fuentes/OFL-Roboto.txt`) | `1404ca348bd75ef836f4dd8b6f2cc719458642d1237c368296b2fc652dca47dc` |
 | `vendor/fuentes/roboto-mono-latin.woff2` | Roboto Mono (variable), subconjunto latino | fonts.gstatic.com/s/robotomono/v31 | SIL OFL 1.1 (`vendor/fuentes/OFL-RobotoMono.txt`) | `6d72c2150c28b5305e7bfd0290edcf6038e556a9dd11a6ef15a1652548a35693` |
 
-**Sigue en el CDN:** el lector de fotos tesseract.js 5.1.1 (`cdn.jsdelivr.net`, con SRI), su núcleo y el idioma español (~15 MB en total). La CSP solo permite esas rutas exactas. Se carga únicamente al leer una foto de una hoja.
+**Sigue en el CDN:** el lector de fotos tesseract.js 5.1.1 (`cdn.jsdelivr.net`, con SRI), su núcleo y el idioma español (~15 MB en total). La CSP solo permite esos archivos y las carpetas del núcleo y del idioma español. Se carga únicamente al leer una foto de una hoja.
+
+**Avisos de seguridad:** `.github/workflows/avisos.yml` revisa cada mes `vendor/sbom.cdx.json` contra OSV (`servidor/tests/avisos_dependencias.sh`). Al actualizar una librería, actualizar también su versión en `sbom.cdx.json`.

@@ -151,5 +151,35 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   ok(!(ex6.extras || []).length && ex6.counts.p1 === 4, `un agregado puesto en 0 no vuelve al unir con otra tablet (agregados: ${(ex6.extras || []).length}, p1 = ${ex6.counts.p1})`);
   await cP.close(); await cQ.close();
 
+  // 7. Choque (409, conflicto) sin el documento en la respuesta: lo contado no se descarta, se reintenta y llega.
+  await api(A, 'POST', 'documentos.php', { documento: { id: 'docfase07', tipo: 'pedido', nombre: 'Pedido Choque', sucursal: 'CL0099 CENTRO', items } });
+  const [c7, S7] = await nueva();
+  await S7.goto(BASE + '/'); await entrar(S7, 'pedro', 'Cuenta2026'); await abrirConteo(S7, 'Pedido Choque');
+  let choques = 0;
+  await S7.route('**/api/documentos.php?id=docfase07', (r) => (r.request().method() === 'PUT' && choques++ === 0
+    ? r.fulfill({ status: 409, contentType: 'application/json', body: '{"ok":false,"error":"Otro equipo modificó este documento.","conflicto":true}' }) : r.continue()));
+  await escanear(S7, '7800000000017');
+  let d7; for (let i = 0; i < 16; i++) { await S7.waitForTimeout(500); d7 = (await api(A, 'GET', 'documentos.php?id=docfase07')).documento; if (d7.counts.p1 === 1) break; }
+  ok(choques >= 1 && d7.counts.p1 === 1, `un choque sin documento no descarta lo contado: se reintenta (p1 = ${d7.counts.p1}, choques = ${choques})`);
+  ok(!(await S7.isVisible('#dlg[open]')), '…sin el aviso "No se guardó"');
+
+  // 8. Quitar una foto que el servidor no deja borrar: vuelve a su producto y se avisa (antes desaparecía sin aviso).
+  const jpg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
+  await S7.click('#countList li.item:has-text("PRODUCTO DOS") [data-act=evid]'); await S7.waitForSelector('#dlg[open] #evPhotos');
+  await S7.setInputFiles('#evGal', { name: 'f.jpg', mimeType: 'image/jpeg', buffer: jpg }); await S7.waitForSelector('#evPhotos [data-fdel]');
+  await S7.click('#dlgActions .primary'); await S7.waitForTimeout(1500);
+  const fotos = async () => ((await api(A, 'GET', 'documentos.php?id=docfase07')).documento.evid?.p2?.fotos || []);
+  let f0; for (let i = 0; i < 10 && !(f0 = await fotos()).length; i++) await S7.waitForTimeout(400);
+  await S7.route('**/api/evidencia.php?id=*', (r) => (r.request().method() === 'DELETE'
+    ? r.fulfill({ status: 403, contentType: 'application/json', body: '{"ok":false,"error":"Esta foto ya no se puede borrar."}' }) : r.continue()));
+  await S7.click('#countList li.item:has-text("PRODUCTO DOS") [data-act=evid]'); await S7.waitForSelector('#dlg[open] #evPhotos [data-fdel]');
+  await S7.click('#evPhotos [data-fdel]'); await S7.click('#dlgActions .primary');
+  await S7.waitForTimeout(2500);
+  const avisoFoto = await S7.evaluate(() => document.body.innerText.includes('Esta foto ya no se puede borrar'));
+  const f1 = await fotos();
+  ok(f0.length === 1 && f1.length === 1 && f1[0] === f0[0], `una foto que el servidor no deja borrar sigue en su producto (antes ${f0.length}, después ${f1.length})`);
+  ok(avisoFoto, '…y la tablet avisa por qué');
+  await c7.close();
+
   await b.close(); console.log(fails ? fails + ' FALLA' : '0 FALLA'); process.exit(fails ? 1 : 0);
 })();

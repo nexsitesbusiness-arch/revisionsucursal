@@ -9,7 +9,7 @@ Las contraseñas y claves van en **Secret Manager** de Google Cloud o en un gest
 | Cloud SQL: usuario `root` | Crear tablas y respaldos. **No lo usa la app** | Solo administrador de la base | Secret Manager / gestor |
 | Cloud SQL: usuario `revision_app` | El que usa la app, con permisos mínimos | Cloud Run (automático) | Secret Manager: `revision-db-pass` |
 | App: primer administrador | Crea los demás usuarios | Responsable de la central | Lo crea cada persona; la app guarda solo el hash |
-| CDN jsdelivr / cdnjs | Librerías (con verificación SRI) | Público, sin cuenta | — |
+| CDN jsdelivr | Solo el lector de fotos (tesseract.js 5.1.1, con SRI); las demás librerías van incluidas en `vendor/` | Público, sin cuenta | — |
 
 ## Al salir una persona
 

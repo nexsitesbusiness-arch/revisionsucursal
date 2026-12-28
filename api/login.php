@@ -27,7 +27,7 @@ $kC = 'c:' . substr(hash('sha256', $cuenta), 0, 40);
 // de Google 35.191.x / 130.211.0-3.x, o una red privada), la comparten todos y bloquearla dejaría a todos sin acceso.
 $ipUtil = $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE) !== false
     && !preg_match('/^(169\.254\.|35\.191\.|130\.211\.[0-3]\.)/', $ip);
-// Cada intento cuesta (la clave se verifica con bcrypt): tope de 120 por minuto por equipo (holgado por si varias sucursales salen a internet por la misma IP), si la IP es la del cliente.
+// Cada intento cuesta (la clave se verifica con Argon2id, lento a propósito): tope de 120 por minuto por equipo (holgado por si varias sucursales salen a internet por la misma IP), si la IP es la del cliente.
 if ($ipUtil) frenar('login', 120, 60, 1, $red);   // en IPv6, por red /64
 if (random_int(1, 50) === 1) q('DELETE FROM intentos_login WHERE (bloqueado_hasta > 0 AND bloqueado_hasta < ?) OR (bloqueado_hasta < 0 AND -bloqueado_hasta < ?) OR (usuario NOT LIKE "u:%" AND usuario NOT LIKE "ip:%" AND usuario NOT LIKE "c:%")', [$now, $now]);
 $hastaDe = function (string $k) use ($now): int {

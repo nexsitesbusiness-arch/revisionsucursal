@@ -52,6 +52,16 @@ if ($m === 'POST') {
     }
     out(['ok' => true, 'guardados' => $ok, 'rechazados' => $rechazados]);
 }
+// Acciones para el filtro. Al admin: todas (salen rápido del índice accion). A la QF solo las que aparecen en lo de su
+// sucursal (no textos escritos en otras), tomadas de sus últimos 5.000 registros por cada parte: revisar todo el
+// historial de la sucursal tardaba segundos con millones de registros.
+function acciones_visibles(array $partes): array {
+    if (!$partes) return array_column(q('SELECT DISTINCT accion FROM bitacora ORDER BY accion')->fetchAll(), 'accion');
+    $sqls = []; $vals = [];
+    foreach ($partes as [$cond, $v]) { $sqls[] = "(SELECT accion FROM bitacora WHERE $cond ORDER BY n DESC LIMIT 5000)"; array_push($vals, ...$v); }
+    return array_column(q('SELECT DISTINCT accion FROM (' . implode(' UNION ALL ', $sqls) . ') t ORDER BY accion', $vals)->fetchAll(), 'accion');
+}
+
 function load_doc_min(string $id): ?array {
     if (!preg_match('/^[A-Za-z0-9_\-]{1,40}$/', $id)) return null;
     $r = q('SELECT id, nombre, sucursal FROM documentos WHERE id = ?', [$id])->fetch();
@@ -71,18 +81,20 @@ if ($m === 'GET') {
     // Filtros (todos en el servidor, con índices) y paginación por número de registro.
     $where = [];
     $p = [];
+    $partes = null;   // para la QF: [condición, valores] de su sucursal
     if ($u['rol'] === 'qf') {
         // La QF ve solo lo de su sucursal: sus documentos, las personas de su sucursal y lo propio.
         $ids = [$u['id']];
         foreach (q('SELECT id, sucursal FROM usuarios')->fetchAll() as $x) if (same_branch($u['sucursal'], (string) $x['sucursal'])) $ids[] = $x['id'];
         $docs = [];
         foreach (q('SELECT id, sucursal FROM documentos')->fetchAll() as $x) if (same_branch($u['sucursal'], (string) $x['sucursal'])) $docs[] = $x['id'];
-        $c = ['usuario_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'];
-        array_push($p, ...$ids);
-        if ($docs) { $c[] = 'doc_id IN (' . implode(',', array_fill(0, count($docs), '?')) . ')'; array_push($p, ...$docs); }
-        $where[] = '(' . implode(' OR ', $c) . ')';
+        // Con OR entre usuario_id y doc_id la base junta y ordena TODO lo de la sucursal (segundos con millones).
+        // Por eso cada parte va por su índice ((usuario_id, n) y (doc_id, n)) y se unen (UNION) solo los resultados.
+        $partes = [['usuario_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids]];
+        // La segunda parte excluye lo que ya trae la primera: así se unen con UNION ALL, sin buscar repetidos.
+        $inU = implode(',', array_fill(0, count($ids), '?'));
+        if ($docs) $partes[] = ['doc_id IN (' . implode(',', array_fill(0, count($docs), '?')) . ") AND (usuario_id IS NULL OR usuario_id NOT IN ($inU))", array_merge($docs, $ids)];
     }
-    $Wsuc = $where ? ' WHERE ' . $where[0] : ''; $psuc = $p;   // solo el filtro de sucursal (para las opciones)
     if (!empty($_GET['doc'])) { $where[] = 'doc_id = ?'; $p[] = (string) $_GET['doc']; }
     if (!empty($_GET['usuario_id'])) { $where[] = 'usuario_id = ?'; $p[] = (string) $_GET['usuario_id']; }
     if (!empty($_GET['usuario'])) { $where[] = 'usuario = ?'; $p[] = (string) $_GET['usuario']; }
@@ -97,6 +109,16 @@ if ($m === 'GET') {
         array_push($p, $t, $t, $t, $t, $t);
     }
     $W = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+    // $desde($cols, $W, $p): la tabla a consultar. Para la QF es la unión de sus partes (cada una con los mismos filtros).
+    $desde = function (string $cols, string $Wx, array $px) use (&$partes): array {
+        if (empty($partes)) return ['bitacora' . $Wx, $px];
+        $sqls = []; $pp = [];
+        foreach ($partes as [$cond, $vals]) {
+            $sqls[] = "SELECT $cols FROM bitacora WHERE $cond" . ($Wx ? ' AND ' . substr($Wx, 7) : '');
+            array_push($pp, ...$vals, ...$px);
+        }
+        return ['(' . implode(' UNION ALL ', $sqls) . ') t', $pp];
+    };
 
     // Opciones para los filtros (usuarios, acciones y documentos que existen).
     if (!empty($_GET['opciones'])) {
@@ -110,7 +132,7 @@ if ($m === 'GET') {
         out(['ok' => true,
             'usuarios' => array_map(fn($x) => ['usuario' => $x['usuario'], 'nombre' => $x['nombre']], $usuarios),
             // La QF ve solo las acciones que aparecen en lo de su sucursal (no textos escritos en otras).
-            'acciones' => array_column(q("SELECT DISTINCT accion FROM bitacora$Wsuc ORDER BY accion", $psuc)->fetchAll(), 'accion'),
+            'acciones' => acciones_visibles($partes ?? []),
             'documentos' => array_map(fn($d) => ['doc_id' => $d['doc_id'], 'doc' => $d['doc']], $docs),
         ]);
     }
@@ -118,9 +140,20 @@ if ($m === 'GET') {
     // Exportar va por páginas de hasta 5.000 (la app las pide con antes_de): así no se agota la memoria de PHP.
     $limit = max(1, min(5000, (int) ($_GET['limite'] ?? 200)));
     $pp = $p;
-    $sql = 'SELECT n, ts_ms, usuario_id, usuario, nombre, rol, accion, doc_id, doc, sucursal, producto, sku, detalle, duracion_seg, resultado, equipo, ip, hash FROM bitacora' . $W;
-    if (!empty($_GET['antes_de'])) { $sql .= ($W ? ' AND' : ' WHERE') . ' n < ?'; $pp[] = (int) $_GET['antes_de']; }
-    $rows = q($sql . " ORDER BY n DESC LIMIT $limit", $pp)->fetchAll();
+    $cols = 'n, ts_ms, usuario_id, usuario, nombre, rol, accion, doc_id, doc, sucursal, producto, sku, detalle, duracion_seg, resultado, equipo, ip, hash';
+    $Wl = $W;
+    if (!empty($_GET['antes_de'])) { $Wl .= ($W ? ' AND' : ' WHERE') . ' n < ?'; $pp[] = (int) $_GET['antes_de']; }
+    if (empty($partes)) {
+        $rows = q("SELECT $cols FROM bitacora$Wl ORDER BY n DESC LIMIT $limit", $pp)->fetchAll();
+    } else {
+        // Cada parte trae sus $limit más recientes; la unión se ordena y recorta otra vez.
+        $sqls = []; $px = [];
+        foreach ($partes as [$cond, $vals]) {
+            $sqls[] = "(SELECT $cols FROM bitacora WHERE $cond" . ($Wl ? ' AND ' . substr($Wl, 7) : '') . " ORDER BY n DESC LIMIT $limit)";
+            array_push($px, ...$vals, ...$pp);
+        }
+        $rows = q('SELECT * FROM (' . implode(' UNION ALL ', $sqls) . ") t ORDER BY n DESC LIMIT $limit", $px)->fetchAll();
+    }
     $stats = null;
     if (empty($_GET['antes_de']) && empty($_GET['exportar'])) {
         // Indicadores del filtro completo (no solo de la página).
@@ -135,10 +168,11 @@ if ($m === 'GET') {
             $ps[] = $hoy; $ps[] = $nHoy === null ? PHP_INT_MAX : (int) $nHoy;
             $periodo = 'hoy';
         }
+        [$tabla, $ps] = $desde('n, usuario, accion, duracion_seg, resultado', $Ws, $ps);
         $stats = q("SELECT COUNT(*) AS registros, COUNT(DISTINCT usuario) AS usuarios,
             SUM(accion IN ('Revisó producto','Modificó revisión de producto')) AS revisiones,
             AVG(CASE WHEN accion IN ('Revisó producto','Modificó revisión de producto') THEN duracion_seg END) AS seg_revision,
-            SUM(resultado = 'denegado') AS denegados FROM bitacora$Ws", $ps)->fetch();
+            SUM(resultado = 'denegado') AS denegados FROM $tabla", $ps)->fetch();
         // Total: la bitácora solo crece y n es correlativo, así que el último n es el total (sin recorrer la tabla).
         $stats['total'] = (int) (q('SELECT MAX(n) c FROM bitacora')->fetch()['c'] ?? 0);
         $stats['periodo'] = $periodo;

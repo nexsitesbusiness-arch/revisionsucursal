@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
   actualizado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Intentos de inicio de sesión (bloqueo temporal tras 5 fallidos).
+-- Intentos fallidos de inicio de sesión. Clave: 'u:'/'ip:'/'c:' + hash (cuenta+IP, IP, cuenta); límites en lib.php.
 CREATE TABLE IF NOT EXISTS intentos_login (
   usuario VARCHAR(64) NOT NULL PRIMARY KEY,
   intentos INT NOT NULL DEFAULT 0,

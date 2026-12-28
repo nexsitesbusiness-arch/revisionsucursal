@@ -2,6 +2,21 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 28-12-2026 · Revisión integral: velocidad de la bitácora, choques entre tablets y documentación
+
+Se recorrió el proyecto completo (código, pantallas, base, pruebas y documentos) contra lo que dice hacer. Detalle con evidencias en `AUDITORIA_FINAL/`.
+
+1. **Bitácora de la QF con mucho volumen:** con 500.000 registros, ver la bitácora tardaba 0,8 s, con fechas de todo el año 1,9 s y la lista de acciones del filtro 3,5 s. La causa: el filtro de sucursal (por persona **o** por documento) obligaba a la base a juntar y ordenar todo lo de la sucursal. Ahora son dos consultas, cada una por su índice, unidas (`UNION ALL`): 0,05 s, 0,74 s y 0,05 s, con los mismos registros (comprobado contra SQL). Las acciones del filtro de la QF salen de sus últimos 5.000 registros por parte. Sin cambios en la tabla.
+2. **Dos tablets guardan en el mismo instante:** si ambas pasaban la revisión de versión, la que perdía recibía un 409 sin el documento y la tablet **descartaba lo pendiente**. Reproducido con un servidor de 8 procesos (3 de 4 choques sin documento). Ahora el servidor manda el documento actual en ese caso, y la app, si igual llega un choque sin documento, lo conserva y reintenta.
+3. **Quitar una foto que el servidor no deja borrar** (de otra persona, o propia de más de 1 hora con el documento cerrado): antes desaparecía sin aviso y volvía sola después. Ahora vuelve a su producto al momento y la tablet dice por qué.
+4. **Bitácora desde la tablet:** un lote que el servidor rechaza (400, 413) ya no se reenvía para siempre trancando lo que viene detrás. "Intento de ver la bitácora" con servidor lo registra el servidor (la tablet no puede escribir esa acción; antes se perdía).
+5. **Política de privacidad (en la app):** decía "2 años" para todo. Ahora distingue: bitácora y copias de documentos eliminados, 2 años con el proceso de conservación; documentos aprobados y fotos, plazo a definir por la empresa; sin servidor, nada se borra por plazo. Agrega el nombre declarado en el conteo sin conexión, las copias de documentos eliminados y que las fotos van sin metadatos. "Cifrada" pasa a "huella irreversible (hash)".
+6. **Pruebas en GitHub:** el mapa del rack (los dos modos) y el modo AR (con y sin ARCore simulado) ahora corren antes de cada publicación; antes se corrían a mano.
+7. **Documentación al día** (README, ARQUITECTURA, BASE_DE_DATOS, ACCESOS, DEPLOY, CLAUDE.md, vendor/LEEME.md): 41 diferencias con el código corregidas, entre otras: librerías ya no vienen de CDN (salvo el OCR), tablas nuevas, contraseñas con Argon2id, el enlace del pedido sin servidor lleva las cantidades (comprimidas, no cifradas), botones con sus nombres actuales, tareas programadas y conexiones con Acepta y Cloud Storage.
+8. **Limpieza:** se quitó un estilo sin uso (`input.rec`) y un atributo sin uso; el cuaderno de cobertura de `mapa.js` tiene tope (crecía sin límite durante la sesión).
+
+Pruebas: smoke 238 (16 nuevas: bitácora de la QF sin repetidos, con lo del admin en sus documentos, total igual a SQL, guardados simultáneos y 9 de seguridad controladas: inyección en filtros, rutas con ../), navegador_fase0 23 (4 nuevas: choque sin documento, foto que no se puede borrar).
+
 ## 28-12-2026 · Fase 3: hallazgos menores restantes de la auditoría
 
 Se repasaron los hallazgos LOW/INFO que quedaban. Cada cambio tiene su prueba.

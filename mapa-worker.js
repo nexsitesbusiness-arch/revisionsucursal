@@ -3,7 +3,7 @@
  * este hilo no tiene acceso a la página ni a los datos de la app; solo recibe imágenes y códigos y devuelve ubicaciones.
  * Mensajes: { id, tipo: 'mapa', img } | { id, tipo: 'cuadro', img, codigos, t } | { tipo: 'reiniciar' } | { tipo: 'liberar' }
  */
-/* eslint-env worker */
+/* global importScripts, MapaRack */
 importScripts('vendor/opencv/opencv.js', 'mapa.js');
 
 let cv = null, M = null;
