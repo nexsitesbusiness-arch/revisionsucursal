@@ -22,3 +22,4 @@
 !servidor/apache.conf
 vendor/LEEME.md
 vendor/*/LEEME.md
+vendor/sbom.cdx.json

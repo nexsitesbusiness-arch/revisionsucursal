@@ -167,6 +167,7 @@ function tramos_servidor(array $srvT, array $cliT, array $u, int $creado): array
         $ini = $hora($k);
         $x = ['ini' => $ini, 'fin' => max($ini, $hora($t['fin'] ?? $k)), 'n' => (int) ($t['n'] ?? 0), 'por' => $u['nombre'], 'porId' => (string) $u['id']];
         if (isset($t['pausaMin'])) $x['pausaMin'] = $t['pausaMin'];
+        if (!empty($t['cont'])) $x['cont'] = true;                // conteo sin conexión: horas del reloj de la tablet
         if ($ini !== $k) $x['iniT'] = $k;
         $porIni[$k] = $x;
     }
@@ -256,7 +257,13 @@ if ($m === 'POST') {
     if (!in_array($d['tipo'] ?? '', ['pedido', 'inventario'], true) || !is_array($d['items'] ?? null) || !$d['items']) fail('El documento no tiene productos.');
     if (count($d['items']) > 20000) fail('El documento tiene demasiados productos.');
     if ($d['sucursal'] === '') fail('Indica la sucursal del documento: sin ella, nadie en la sucursal lo vería.');
-    if (load_doc($d['id'])) fail('El documento ya existe.', 409);
+    if ($ya = load_doc($d['id'])) {
+        // Si el que ya existe no es visible para quien crea (otra sucursal), el nuevo recibe otro id en vez de un 409 con
+        // "ya existe". Quien compare el id devuelto aún podría deducirlo; los ids de la app son aleatorios, así que no se
+        // pueden adivinar ni recorrer.
+        if (can_see_doc($u, doc_row_to_obj($ya))) fail('El documento ya existe.', 409);
+        do { $d['id'] = rand_id(8); } while (load_doc($d['id']));
+    }
     $res = doc_resumen($d);
     $d = doc_fix_maps($d);
     q('INSERT INTO documentos (id, tipo, nombre, sucursal, estado, datos, resumen, creado_por, actualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -435,6 +442,10 @@ if ($m === 'PUT') {
     if ($aprobando) {
         $conto = false;
         foreach (is_array($new['registro'] ?? null) ? $new['registro'] : [] as $r) if ((string) ($r['porId'] ?? '') === (string) $u['id']) { $conto = true; break; }
+        if ($conto && ajustes_leer()['aprobar'] === 'bloquear') {
+            audit_server('Servidor: aprobación rechazada (quien aprueba también contó)', ['resultado' => 'denegado', 'doc_id' => $id, 'doc' => $srv['nombre'] ?? null, 'sucursal' => $srv['sucursal'] ?? null]);
+            fail('Registraste cantidades en este documento: debe aprobarlo otra persona (ajuste del administrador).', 409);
+        }
         if ($conto) $new['aproboQuienConto'] = true; else unset($new['aproboQuienConto']);
     }
     // Número del envío: si la tablet no alcanzó a recibir la respuesta (recarga, corte), al volver sabe que este envío
@@ -449,6 +460,13 @@ if ($m === 'PUT') {
         $env[$u['id']] = array_slice($mios, -20);
         if (count($env) > 100) $env = array_slice($env, -100, null, true);
         $new['_envios'] = $env;
+    }
+    // Sin cambios (por ejemplo, un reintento de algo que ya llegó): no se toca la base ni sube la versión, así otra
+    // tablet no recibe un choque (409) por nada.
+    $sinEnvios = function (array $d) { unset($d['_envios'], $d['_version']); return json_encode($d); };
+    if ($sinEnvios($new) === $sinEnvios($srv)) {
+        $srv['_version'] = $version;
+        out(['ok' => true, 'documento' => doc_for_user($srv, $u), 'sinCambios' => true] + ($cierreRechazado ? ['aviso' => 'reabierto'] : []));
     }
     $nv = save_doc($new, $u, $version);
     if (!$nv) out(['ok' => false, 'error' => 'Otro equipo modificó este documento.', 'conflicto' => true], 409);

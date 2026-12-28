@@ -122,5 +122,34 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' 
   await cR.close();
   ok(errs.length === 0, 'sin errores en la página (incluido el aviso de reapertura) ' + errs.join(' | '));
 
+  // 6. (Fase 3) Dos tablets escriben el total del mismo producto: queda el último total escrito (no la suma de las dos
+  // diferencias) y la segunda recibe aviso. Las lecturas (+1) de las dos sí se suman.
+  await api(A, 'POST', 'documentos.php', { documento: { id: 'docfase06', tipo: 'pedido', nombre: 'Pedido Dos Tablets', sucursal: 'CL0099 CENTRO', items: items.slice(0, 2) } });
+  const [cP, P] = await nueva(), [cQ, Q] = await nueva();
+  for (const [pg, us] of [[P, 'pedro'], [Q, 'pia']]) { await pg.goto(BASE + '/'); await pg.waitForSelector('#view-login:not([hidden])'); await entrar(pg, us, 'Cuenta2026'); await abrirConteo(pg, 'Pedido Dos Tablets'); }
+  const total = async (pg, v) => { await pg.fill('#countList li[data-id="p1"] .qty', String(v)); await pg.press('#countList li[data-id="p1"] .qty', 'Tab'); };
+  const c6 = async () => (await api(A, 'GET', 'documentos.php?id=docfase06')).documento.counts;
+  await total(P, 5); await escanear(P, '7800000000024'); await P.waitForTimeout(2500);
+  ok((await c6()).p1 === 5, 'la primera tablet guarda su total (5)');
+  let aviso = '';
+  await Q.evaluate(() => { window.__avisos = []; new MutationObserver(() => window.__avisos.push(document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'), { childList: true, subtree: true, characterData: true }); });
+  await total(Q, 3); await escanear(Q, '7800000000024');
+  for (let i = 0; i < 12 && !aviso; i++) { await Q.waitForTimeout(500); aviso = (await Q.evaluate(() => window.__avisos)).find((t) => /Otra tablet también cambió/.test(t)) || ''; }
+  await Q.waitForTimeout(2000);
+  const f6 = await c6();
+  ok(f6.p1 === 3, `dos totales escritos: queda el último (p1 = ${f6.p1}, esperado 3; antes quedaba 8)`);
+  ok(f6.p2 === 2, `las lecturas de las dos tablets se suman (p2 = ${f6.p2}, esperado 2)`);
+  ok(/PRODUCTO UNO/.test(aviso), 'la segunda tablet recibe aviso de que otra cambió ese producto');
+  // 6b. Un agregado que una tablet deja en 0 (escribiendo 0) no vuelve al unir con lo de otra tablet.
+  const d6 = (await api(A, 'GET', 'documentos.php?id=docfase06')).documento;
+  await api(A, 'PUT', 'documentos.php?id=docfase06', { version: d6._version, documento: { extras: [{ id: 'xagr0001', codigo: '7809999999993', producto: 'AGREGADO PRUEBA', motivo: 'No estaba', cantidad: 5 }] } });
+  for (const pg of [P, Q]) { await pg.reload(); await pg.waitForTimeout(1500); if (!(await pg.isVisible('#view-count:not([hidden])'))) await abrirConteo(pg, 'Pedido Dos Tablets'); }
+  await escanear(P, '7800000000017'); await P.waitForTimeout(2500);
+  await Q.fill('li[data-xid="xagr0001"] .qty', '0'); await Q.press('li[data-xid="xagr0001"] .qty', 'Tab');
+  let ex6;
+  for (let i = 0; i < 12; i++) { await Q.waitForTimeout(500); ex6 = (await api(A, 'GET', 'documentos.php?id=docfase06')).documento; if (!(ex6.extras || []).length) break; }
+  ok(!(ex6.extras || []).length && ex6.counts.p1 === 4, `un agregado puesto en 0 no vuelve al unir con otra tablet (agregados: ${(ex6.extras || []).length}, p1 = ${ex6.counts.p1})`);
+  await cP.close(); await cQ.close();
+
   await b.close(); console.log(fails ? fails + ' FALLA' : '0 FALLA'); process.exit(fails ? 1 : 0);
 })();

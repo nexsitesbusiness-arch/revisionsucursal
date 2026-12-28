@@ -95,20 +95,28 @@ check "Auxiliar finaliza" "$(call aux PUT 'documentos.php?id=doc000001' '{"versi
 check "Auxiliar no puede cambiar el conteo finalizado" "$(call aux PUT 'documentos.php?id=doc000001' '{"version":3,"documento":{"counts":{"i1":1,"i2":6}}}')" 403
 check "Auxiliar no puede aprobar" "$(call aux PUT 'documentos.php?id=doc000001' '{"version":3,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1,"revisionIni":123}}' >/dev/null; grep -c verifiedAt "$T/out")" 0
 check "Auxiliar no puede marcar el inicio de la revisión" "$(grep -c revisionIni "$T/out")" 0
-check "QF no puede aprobar con pendientes" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":4,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1}}')" 409
-check "QF revisa" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":4,"documento":{"counts":{"i1":59,"i2":6},"revisionIni":456,"review":{"i2":{"decision":"correcta","obs":"ok"}}}}')" 200
+check "Un guardado sin cambios no sube la versión (no provoca choques en otras tablets)" "$(call qf GET 'documentos.php?id=doc000001' >/dev/null; jq -r '.documento._version' "$T/out")" 3
+check "QF no puede aprobar con pendientes" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":3,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1}}')" 409
+check "QF revisa" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":3,"documento":{"counts":{"i1":59,"i2":6},"revisionIni":456,"review":{"i2":{"decision":"correcta","obs":"ok"}}}}')" 200
 check "Queda la hora en que la QF empezó a revisar (la pone el servidor)" "$(grep -c '"revisionIni":[0-9]\{13\}' "$T/out")" 1
-check "QF aprueba" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":5,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1,"obsCierre":"  Sin novedades en bodega  "}}')" 200
+check "QF aprueba" "$(call qf PUT 'documentos.php?id=doc000001' '{"version":4,"documento":{"counts":{"i1":59,"i2":6},"verifiedAt":1,"obsCierre":"  Sin novedades en bodega  "}}')" 200
 check "Queda la observación general del cierre" "$(grep -c '"obsCierre":"Sin novedades en bodega"' "$T/out")" 1
 check "Aprobado queda a nombre del QF" "$(grep -c '"verifiedBy":"Carla QF"' "$T/out")" 1
 echo "Evidencia:"
-printf '\xff\xd8\xff\xe0fakejpg' > "$T/f.jpg"; printf '<?php echo 1;' > "$T/x.php"
+# JPG real de 1×1 (el servidor revisa su estructura al quitarle los metadatos).
+base64 -d > "$T/f.jpg" <<< '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=='; printf '<?php echo 1;' > "$T/x.php"
 foto() { local c; c=$(csrf "$1"); curl -s -o "$T/out" -w '%{http_code}' -b "$T/$1" -c "$T/$1" -X "${4:-POST}" -H "X-CSRF-Token: $c" ${3:+--data-binary @"$3"} "$BASE/api/evidencia.php?$2"; }
 fid() { sed -E 's/.*"id":"([^"]+)".*/\1/' "$T/out"; }
 ver() { sed -E 's/.*"_version":([0-9]+).*/\1/' "$T/out"; }
 call admin POST documentos.php '{"documento":{"id":"docev01","tipo":"pedido","nombre":"Fotos","sucursal":"CL0099 CENTRO","items":[{"id":"f1","producto":"FOTO","cantidad":1}]}}' >/dev/null
 check "Auxiliar sube foto con el conteo abierto" "$(foto aux doc=docev01 "$T/f.jpg")" 200; FAUX=$(fid)
 check "Rechaza archivo que no es foto" "$(foto aux doc=docev01 "$T/x.php")" 400
+# Foto con EXIF (cámara, modelo, GPS) y comentario: se guarda sin metadatos.
+base64 -d > "$T/exif.jpg" <<< '/9j/4AAQSkZJRgABAQAAAQABAAD/4QCIRXhpZgAATU0AKgAAAAgAAwEPAAIAAAAOAAAAMgEQAAIAAAAKAAAAQIglAAQAAAABAAAASgAAAABDYW1hcmFTZWNyZXRhAE1vZGVsb1hZWgAAAgABAAIAAAACUwAAAAACAAUAAAADAAAAaAAAAAAAAAAhAAAAAQAAABoAAAABAAAAAAAAAAH//gAUY29tZW50YXJpbyBwcml2YWRv/9sAQwAIBgYHBgUIBwcHCQkICgwUDQwLCwwZEhMPFB0aHx4dGhwcICQuJyAiLCMcHCg3KSwwMTQ0NB8nOT04MjwuMzQy/9sAQwEJCQkMCwwYDQ0YMiEcITIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy/8AAEQgAMABAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8A5CiiivFP0wKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD//Z'
+foto aux doc=docev01 "$T/exif.jpg" >/dev/null; FEX=$(fid)
+check "Las fotos se guardan sin metadatos (EXIF, GPS, comentarios)" "$(call aux GET "evidencia.php?id=$FEX" >/dev/null; grep -c 'CamaraSecreta\|comentario privado\|Exif' "$T/out"; python3 -c "import sys;from PIL import Image;i=Image.open(sys.argv[1]);i.load();print(i.size)" "$T/out" 2>/dev/null || file -b "$T/out" | cut -c1-4)" "0
+(64, 48)"
+check "…y quien la subió la puede quitar mientras el conteo está abierto" "$(foto aux "id=$FEX" '' DELETE)" 200
 call aux GET 'documentos.php?id=docev01' >/dev/null; v=$(ver)
 call aux PUT 'documentos.php?id=docev01' "{\"version\":$v,\"documento\":{\"counts\":{\"f1\":1},\"finishedAt\":1}}" >/dev/null
 check "Con el conteo cerrado el auxiliar ya no sube fotos" "$(foto aux doc=docev01 "$T/f.jpg")" 403
@@ -124,7 +132,7 @@ call qf PUT 'documentos.php?id=docev01' "{\"version\":$v,\"documento\":{\"verifi
 check "Aprobado: no se suben fotos" "$(foto qf doc=docev01 "$T/f.jpg")" 403
 check "Aprobado: no se borran fotos" "$(foto qf "id=$FQF2" '' DELETE)" 403
 call admin GET 'bitacora.php?doc=docev01&limite=100' >/dev/null
-check "Cada foto subida o borrada queda en la bitácora con su huella" "$(grep -o 'Servidor: foto de evidencia subida[^}]*sha256 [0-9a-f]\{64\}' "$T/out" | wc -l | tr -d ' ')$(grep -c 'Servidor: foto de evidencia borrada' "$T/out")$(grep -o 'Intento de borrar foto de evidencia' "$T/out" | wc -l | tr -d ' ')" 312
+check "Cada foto subida o borrada queda en la bitácora con su huella" "$(grep -o 'Servidor: foto de evidencia subida[^}]*sha256 [0-9a-f]\{64\}' "$T/out" | wc -l | tr -d ' ')$(grep -c 'Servidor: foto de evidencia borrada' "$T/out")$(grep -o 'Intento de borrar foto de evidencia' "$T/out" | wc -l | tr -d ' ')" 412
 call admin POST documentos.php '{"documento":{"id":"docev02","tipo":"pedido","nombre":"Cuota","sucursal":"CL0099 CENTRO","items":[{"id":"q1","producto":"Q","cantidad":1}]}}' >/dev/null
 for i in $(seq 1 150); do foto admin doc=docev02 "$T/f.jpg" >/dev/null; done
 check "Máximo 150 fotos por documento" "$(foto admin doc=docev02 "$T/f.jpg")" 413
@@ -284,6 +292,17 @@ call qf PUT 'documentos.php?id=docf1b' "{\"version\":$v,\"documento\":{\"review\
 call qf PUT 'documentos.php?id=docf1b' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"cierro\"}}" >/dev/null
 check "Si aprueba quien también contó, queda marcado" "$(jq -r '.documento.aproboQuienConto' "$T/out")" true
 check "…y en la bitácora" "$(call admin GET 'bitacora.php?doc=docf1b&limite=100' >/dev/null; grep -c 'Servidor: aprobó quien también contó' "$T/out")" 1
+# Ajuste "Otra persona": quien contó no puede aprobar; otra persona sí.
+check "El admin exige que apruebe otra persona (ajuste)" "$(call admin PUT ajustes.php '{"ajustes":{"aprobar":"bloquear"}}' >/dev/null; jq -r '.ajustes.aprobar' "$T/out")" bloquear
+check "La QF no puede marcar el ajuste" "$(call qf PUT ajustes.php '{"ajustes":{"aprobar":"aviso"}}')" 403
+call admin POST documentos.php '{"documento":{"id":"docf1c","tipo":"inventario","nombre":"Fase1 C","sucursal":"CL0099 CENTRO","items":[{"id":"c1","producto":"DELTA","cantidad":5,"precio":100}]}}' >/dev/null
+call qf GET 'documentos.php?id=docf1c' >/dev/null; v=$(ver)
+call qf PUT 'documentos.php?id=docf1c' "{\"version\":$v,\"documento\":{\"counts\":{\"c1\":3},\"finishedAt\":1}}" >/dev/null; v=$(ver)
+call qf PUT 'documentos.php?id=docf1c' "{\"version\":$v,\"documento\":{\"review\":{\"c1\":{\"decision\":\"correcta\",\"obs\":\"ok\"}}}}" >/dev/null; v=$(ver)
+check "Con el ajuste, quien contó no puede aprobar (409)" "$(call qf PUT 'documentos.php?id=docf1c' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"cierro\"}}")" 409
+check "…y queda en la bitácora" "$(call admin GET 'bitacora.php?doc=docf1c&limite=100' >/dev/null; grep -c 'Servidor: aprobación rechazada (quien aprueba también contó)' "$T/out")" 1
+check "Otra persona (el admin) sí aprueba" "$(call admin PUT 'documentos.php?id=docf1c' "{\"version\":$v,\"documento\":{\"verifiedAt\":1,\"obsCierre\":\"aprueba otra persona\"}}" >/dev/null; jq -r '"\(.ok)|\(.documento.aproboQuienConto // false)"' "$T/out")" 'true|false'
+call admin PUT ajustes.php '{"ajustes":{"aprobar":"aviso"}}' >/dev/null
 echo "Fase 1 · lista por sucursal e indicadores:"
 check "Indicadores de la bitácora sin fecha: los de hoy, total correlativo" "$(call admin GET 'bitacora.php?limite=5' >/dev/null; jq -r '"\(.stats.periodo)|\(.stats.total >= .stats.registros)"' "$T/out")" 'hoy|true'
 check "Con fecha elegida, los indicadores son de esa fecha" "$(call admin GET "bitacora.php?limite=5&desde=$(date +%Y-%m-%d)" >/dev/null; jq -r '.stats.periodo' "$T/out")" null
@@ -353,7 +372,8 @@ check "La QF no ve en los filtros acciones de otras sucursales" "$(call qf4 GET 
 check "…el admin sí" "$(call admin GET 'bitacora.php?opciones=1' >/dev/null; grep -c 'solo de la central xyz' "$T/out")" 1
 if command -v mysql >/dev/null && mysql -uroot -e 'select 1' revision >/dev/null 2>&1; then
   curl -s -o /dev/null -b 'REVSESS=atacantefijo1234567890abcdefABCD' "$BASE/api/sesion.php"
-  check "Un identificador de sesión elegido por el cliente no se guarda" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM sesiones WHERE id='atacantefijo1234567890abcdefABCD'")" 0
+  check "Un identificador de sesión elegido por el cliente no se guarda" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM sesiones WHERE id='atacantefijo1234567890abcdefABCD' OR id=SHA2('atacantefijo1234567890abcdefABCD', 256)")" 0
+  check "En la base el id de sesión se guarda como hash (64 caracteres hex)" "$(mysql -uroot -N revision -e "SELECT COUNT(*) > 0 AND COUNT(*) = SUM(id REGEXP '^[0-9a-f]{64}$') FROM sesiones")" 1
   check "Las contraseñas nuevas se guardan con Argon2id (o bcrypt 12)" "$(mysql -uroot -N revision -e "SELECT clave_hash REGEXP '^(\\\\\$argon2id\\\\\$|\\\\\$2y\\\\\$12\\\\\$)' FROM usuarios WHERE usuario='ana'")" 1
   # Intento fallido de entrar con otra cuenta desde una sesión abierta: no se atribuye a quien tiene la sesión.
   call qf4 POST login.php '{"usuario":"noexiste-desde-sesion","clave":"Prueba2026"}' >/dev/null
@@ -364,6 +384,17 @@ if command -v mysql >/dev/null && mysql -uroot -e 'select 1' revision >/dev/null
   check "Un error del servidor responde un solo JSON con número de referencia" "$(cat "$T/code")|$(jq -r '.ref | length' "$T/out" 2>/dev/null)" '500|10'
   mysql -uroot revision -e "GRANT INSERT, UPDATE ON revision.limites TO 'revision_app'@'%'"
 fi
+echo "Fase 3 · hallazgos menores:"
+call admin POST usuarios.php '{"nombre":"QF Poniente","usuario":"qfponiente","rol":"qf","sucursal":"CL0098 PONIENTE","clave":"Revisa2026"}' >/dev/null
+call qfp POST login.php '{"usuario":"qfponiente","clave":"Revisa2026"}' >/dev/null
+INVP='"tipo":"inventario","nombre":"Inv Poniente","sucursal":"CL0098 PONIENTE","items":[{"id":"p1","producto":"X","cantidad":1}]'
+check "Crear con el id de un documento de otra sucursal no revela que existe (recibe otro id)" "$(call qfp POST documentos.php "{\"documento\":{\"id\":\"doc000001\",$INVP}}"; jq -r '.documento.id != "doc000001" and (.documento.id | length) == 16' "$T/out")" '200true'
+check "Con la QF de la misma sucursal, el id repetido sí avisa (409)" "$(call qf POST documentos.php '{"documento":{"id":"doc000001","tipo":"inventario","nombre":"Rep","sucursal":"CL0099 CENTRO","items":[{"id":"r1","producto":"X","cantidad":1}]}}')" 409
+check "Un usuario eliminado ya no guarda su contraseña" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM usuarios WHERE activo = 0 AND clave_hash <> ''")" 0
+check "Exportar la bitácora va por páginas de hasta 5.000" "$(call admin GET 'bitacora.php?limite=50000&exportar=1' >/dev/null; jq -r '(.registros | length) <= 5000 and .stats == null' "$T/out")" true
+N1=$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM bitacora WHERE accion = 'Exportó la bitácora'")
+call admin GET 'bitacora.php?limite=10&exportar=1&antes_de=50' >/dev/null
+check "…y la exportación queda una sola vez en la bitácora (no por página)" "$(mysql -uroot -N revision -e "SELECT COUNT(*) FROM bitacora WHERE accion = 'Exportó la bitácora'")" "$N1"
 echo "Bloqueo de inicio de sesión:"
 for i in 1 2 3 4 5; do call bad POST login.php '{"usuario":"pedro","clave":"mala"}' >/dev/null; done
 check "Tras 5 intentos queda bloqueado" "$(call bad POST login.php '{"usuario":"pedro","clave":"Cuenta2026"}')" 429

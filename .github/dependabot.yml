@@ -1,0 +1,12 @@
+# Avisos de versiones nuevas (con parches de seguridad) para las acciones de GitHub y la imagen base de Docker.
+# Las librerías de vendor/ no tienen gestor de paquetes: se revisan con vendor/sbom.cdx.json (ver la prueba "avisos").
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly

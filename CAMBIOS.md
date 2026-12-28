@@ -2,6 +2,28 @@
 
 Formato: fecha (dd-mm-aaaa) · qué cambió en simple · decisiones y por qué.
 
+## 28-12-2026 · Fase 3: hallazgos menores restantes de la auditoría
+
+Se repasaron los hallazgos LOW/INFO que quedaban. Cada cambio tiene su prueba.
+
+1. **Si quien aprueba también contó (UPA-022):** nuevo ajuste del administrador. **Con aviso** (por defecto, igual que antes: aprueba y queda marcado) u **Otra persona** (quien registró cantidades no puede aprobar; el servidor lo rechaza y lo anota en la bitácora).
+2. **Dos tablets escriben el total del mismo producto (UPA-066):** antes se sumaban las dos diferencias (5 y 3 daban 8). Ahora un total escrito a mano queda tal cual y la otra tablet recibe aviso. Las lecturas (+1) de las dos se siguen sumando, y un agregado que una tablet deja en 0 ya no vuelve al unir.
+3. **Fotos sin metadatos (UPA-080):** el servidor quita EXIF, GPS, XMP y comentarios de JPG, PNG y WebP sin volver a comprimir, y descarta lo pegado después de la imagen (video de "foto en movimiento"). Conserva el perfil de color.
+4. **Sesiones (UPA-081):** en la base se guarda el hash del id de sesión, no el id. Al publicar, todos vuelven a entrar una vez.
+5. **Datos y existencia (UPA-044, UPA-075):** un usuario eliminado pierde su contraseña al momento. Crear un documento con un id que existe en otra sucursal ya no da 409 (que revelaba que existe): recibe otro id.
+6. **Guardar (UPA-027, UPA-068, UPA-078):** un guardado sin cambios no sube la versión (menos choques entre tablets). La tablet avisa si una cantidad pasa de 10.000.000 (antes el servidor la cambiaba sin decir). Un documento más grande de lo que acepta la base (`max_allowed_packet`) responde 413 (la tablet conserva lo contado) en vez de un error 500.
+7. **Bitácora (UPA-037, UPA-062):** si no se obtiene el candado o dos escriben el mismo número, se reintenta en vez de perder el evento. Exportar va por páginas de 5.000 (hasta 300.000 por archivo, con aviso), sin agotar la memoria, y queda una vez en la bitácora.
+8. **Modo sin servidor (UPA-041):** contraseñas con PBKDF2 de 600.000 iteraciones; las antiguas se actualizan al entrar.
+9. **Tiempo del conteo:** los tramos que se cruzan (dos personas a la vez o un conteo sin conexión) no se cuentan dos veces ni dan pausas negativas. El tramo de contingencia dice "sin conexión (hora de la tablet)".
+10. **Dependencias (UPA-057, UPA-083, UPA-085):** imagen base fija por su huella (digest), Dependabot mensual para acciones y Docker, inventario `vendor/sbom.cdx.json` revisado una vez al mes contra OSV (`.github/workflows/avisos.yml`). `prueba-camara.html` tiene su propia CSP.
+11. **DEPLOY.md:** objetivo propuesto de respaldo (RPO 5 min, RTO 4 h, a confirmar), copia mensual fuera de la instancia, prueba de restauración anual, actualizar la imagen base (UPA-033, UPA-057).
+
+**No se cambió (con motivo):** monolito de `app.js` y reglas duplicadas en PHP y JS (UPA-028, UPA-029: refactor grande sin falla concreta), documento entero como JSON (UPA-030), migraciones sin herramienta (UPA-031: archivos numerados en `servidor/sql/`), claves foráneas y fotos en la base (UPA-046, UPA-048), escritura en serie de la bitácora (UPA-064: la cadena lo exige; ~760 eventos/s alcanza), índices (UPA-082: cambiar la clave de una tabla de solo inserción con triggers en producción es más riesgo que beneficio), descarga de guías solo de `*.acepta.com` (UPA-089, ya acotada). El auxiliar sigue recibiendo el lote de cada producto, porque lo necesita para asignar la lectura (UPA-072; los campos desconocidos ya se quitaban desde la Fase 1). Bus factor y accesos a Google Cloud (UPA-076) son tarea de la empresa.
+
+Una revisión independiente encontró 6 puntos en lo nuevo (agregado en 0 que volvía, tope de 15 MB fijo que impedía guardar documentos grandes, comentario exagerado sobre el id, aviso de aprobación con datos viejos, JPG con datos pegados al final, hora de inicio de pausas con tramos cruzados); todos corregidos.
+
+Pruebas: smoke 222, navegador_fase0 19 (nuevas: dos tablets con el mismo producto y agregado en 0).
+
 ## 26-12-2026 · Fase 2 de la auditoría: sello externo, conservación, contingencia y menores
 
 Esta entrega corrige los puntos de la Fase 2 del plan (90 días). Cada uno tiene su prueba.

@@ -146,7 +146,7 @@
   const pendingSync = new Set();
   const PEND_KEY = 'revision-pendientes';
   // Campos que decide el servidor: después de guardar se toman siempre de su respuesta.
-  const SRV_FIELDS = ['_version', 'finishedAt', 'contadoPor', 'cerradoPor', 'verifiedAt', 'verifiedBy', 'reopened', 'revisionIni', 'obsCierre', 'creado', 'creadoPor', 'aproboQuienConto'];
+  const SRV_FIELDS = ['_version', 'finishedAt', 'contadoPor', 'cerradoPor', 'verifiedAt', 'verifiedBy', 'reopened', 'revisionIni', 'obsCierre', 'creado', 'creadoPor', 'aproboQuienConto', 'registro'];
   const snapshot = (o) => JSON.parse(JSON.stringify({ counts: o.counts || {}, extras: o.extras || [] }));
   // Revisiones tal como estaban en el último guardado: en un choque (409) solo gana lo que esta tablet cambió desde entonces.
   const snapRev = (o) => JSON.parse(JSON.stringify({ review: o.review || {}, recount: o.recount || {} }));
@@ -171,19 +171,40 @@
   function mergeLocal(srv, mine) {
     const d = normDoc(JSON.parse(JSON.stringify(srv)));
     const base = mine._base || { counts: {}, extras: [] };
-    const lc = mine.counts || {}, bc = base.counts || {};
+    const lc = mine.counts || {}, bc = base.counts || {}, fij = mine._fijado || {};
+    const pisados = [];
     for (const id of new Set([...Object.keys(lc), ...Object.keys(bc)])) {
       const delta = (lc[id] || 0) - (bc[id] || 0);
-      if (delta) { const n = Math.max(0, (d.counts[id] || 0) + delta); if (n) d.counts[id] = n; else delete d.counts[id]; }
+      if (!delta) continue;
+      // Total escrito a mano: queda ese total. Si otra tablet también lo cambió, se avisa (no se suman las dos).
+      if (fij[id]) { if ((d.counts[id] || 0) !== (bc[id] || 0)) pisados.push(id); if (lc[id]) d.counts[id] = lc[id]; else delete d.counts[id]; continue; }
+      const n = Math.max(0, (d.counts[id] || 0) + delta); if (n) d.counts[id] = n; else delete d.counts[id];
     }
     const bx = new Map((base.extras || []).map((x) => [x.id, x.cantidad || 0]));
     d.extras = d.extras || [];
     for (const x of mine.extras || []) {
       const delta = (x.cantidad || 0) - (bx.get(x.id) || 0);
       const sx = d.extras.find((y) => y.id === x.id);
-      if (sx) { if (delta) sx.cantidad = Math.max(0, (sx.cantidad || 0) + delta); }
-      else if (!bx.has(x.id)) d.extras.push(x);
+      if (sx) {
+        if (delta && fij['x:' + x.id]) { if ((sx.cantidad || 0) !== (bx.get(x.id) || 0)) pisados.push('x:' + x.id); sx.cantidad = x.cantidad || 0; }
+        else if (delta) sx.cantidad = Math.max(0, (sx.cantidad || 0) + delta);
+      } else if (!bx.has(x.id)) d.extras.push(x);
     }
+    // Agregados que esta tablet dejó en 0 (se quitan de su lista): se descuenta lo que tenía; si fue un total escrito, se quita.
+    const mios = new Set((mine.extras || []).map((x) => x.id));
+    for (const [xid, antes] of bx) {
+      if (mios.has(xid) || !antes) continue;
+      const sx = d.extras.find((y) => y.id === xid);
+      if (!sx) continue;
+      if (fij['x:' + xid]) { if ((sx.cantidad || 0) !== antes) pisados.push('x:' + xid); sx.cantidad = 0; }
+      else sx.cantidad = Math.max(0, (sx.cantidad || 0) - antes);
+    }
+    d.extras = d.extras.filter((x) => (x.cantidad || 0) > 0);
+    if (pisados.length) {
+      d._fijado = { ...fij };
+      const nom = (id) => (id.startsWith('x:') ? ((d.extras.find((x) => 'x:' + x.id === id) || {}).producto || 'un agregado') : ((d.items || []).find((i) => i.id === id) || {}).producto || 'un producto');
+      setTimeout(() => flash(`${ic('alert')}<span>Otra tablet también cambió ${esc(pisados.slice(0, 3).map(nom).join(', '))}${pisados.length > 3 ? ` y ${pisados.length - 3} más` : ''}: quedó el total que escribiste aquí.</span>`, 'warn'), 0);
+    } else if (Object.keys(fij).length) d._fijado = { ...fij };
     d.evid = { ...(mine.evid || {}), ...(d.evid || {}) };
     if (mine.venc) d.venc = { ...(d.venc || {}), ...mine.venc };
     const tr = new Map([...(d.tramos || []), ...(mine.tramos || [])].map((t) => [(t.iniT || t.ini) + '|' + (t.por || ''), t]));
@@ -230,7 +251,7 @@
       o._enviado = [...(o._enviado || []), { id: envio, snap: sent }].slice(-10);
       keepPending();
       // Lo que solo escribe el servidor (registro de quién contó, revisiones anteriores) no se reenvía: el envío no crece.
-      const { registro, revisionesAnteriores, _envio, _envios, ...cuerpo } = o; // eslint-disable-line no-unused-vars
+      const { registro, revisionesAnteriores, _envio, _envios, _fijado, ...cuerpo } = o; // eslint-disable-line no-unused-vars
       const r = await api('documentos.php?id=' + encodeURIComponent(id), { method: 'PUT', body: { version: o._version, documento: cuerpo, envio } });
       const d = r.documento;
       if (r.aviso === 'reabierto') avisoReabierto();
@@ -239,6 +260,15 @@
       // Al reabrir, el servidor borra las revisiones: la tablet las borra igual.
       if (!d.review || !Object.keys(d.review).length) { if (o.review && Object.keys(o.review).length && !o.finishedAt) { o.review = {}; o.recount = {}; } }
       o._base = sent; o._baseRev = sentRev2;
+      // Los totales escritos ya llegaron: se olvidan (salvo los que cambiaron mientras se guardaba).
+      if (o._fijado) {
+        for (const k of Object.keys(o._fijado)) {
+          const ahora = k.startsWith('x:') ? ((o.extras || []).find((x) => 'x:' + x.id === k) || {}).cantidad : (o.counts || {})[k];
+          const env = k.startsWith('x:') ? ((sent.extras || []).find((x) => 'x:' + x.id === k) || {}).cantidad : sent.counts[k];
+          if ((ahora || 0) === (env || 0)) delete o._fijado[k];
+        }
+        if (!Object.keys(o._fijado).length) delete o._fijado;
+      }
       delete o._enviado;
       if ((o._rev || 0) === sentRev) { pendingSync.delete(id); keepPending(); }
       else scheduleSync(o, 300); // hubo cambios mientras se guardaba
@@ -1614,11 +1644,11 @@
   const AJUSTES_KEY = 'revision-ajustes';
   // usoMapa: 'guia' = el mapa del rack (foto o AR) solo marca lo ya revisado para no pasar de nuevo; el conteo se hace con la pistola o el escáner.
   //          'contar' = además cuenta las cajas que ve y las suma al conteo al terminar.
-  const AJUSTES_DEF = { pausaMin: 5, usoMapa: 'guia', recepcion: 'lista' };
+  const AJUSTES_DEF = { pausaMin: 5, usoMapa: 'guia', recepcion: 'lista', aprobar: 'aviso' };
   let ajustes = Object.assign({}, AJUSTES_DEF, loadJSON(AJUSTES_KEY, {}));
   function setAjustes(a, guardarLocal = true) {
     const p = Math.round(+a.pausaMin);
-    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin, usoMapa: a.usoMapa === 'contar' ? 'contar' : 'guia', recepcion: a.recepcion === 'ciega' ? 'ciega' : 'lista' };
+    ajustes = { pausaMin: p >= 1 && p <= 30 ? p : AJUSTES_DEF.pausaMin, usoMapa: a.usoMapa === 'contar' ? 'contar' : 'guia', recepcion: a.recepcion === 'ciega' ? 'ciega' : 'lista', aprobar: a.aprobar === 'bloquear' ? 'bloquear' : 'aviso' };
     if (guardarLocal || SERVER) { try { localStorage.setItem(AJUSTES_KEY, JSON.stringify(ajustes)); } catch (e) { /* sin almacenamiento */ } }
   }
   const pausaMs = () => ajustes.pausaMin * 60000;
@@ -1641,18 +1671,37 @@
     return conAjuste ? { min: conAjuste.pausaMin, gracia: true } : { min: 5, gracia: false };
   }
   function tiempoConteo(o) {
-    const t = (o.tramos || []).filter((x) => x && x.ini);
+    const t = (o.tramos || []).filter((x) => x && x.ini).sort((a, b) => a.ini - b.ini);
     if (!t.length) return null;
-    const ini = t[0].ini, fin = Math.max(t[t.length - 1].fin, o.finishedAt || 0);
-    const activo = t.reduce((s, x) => s + (x.fin - x.ini), 0);
-    const pausas = t.slice(1).map((x, i) => x.ini - t[i].fin);
+    // Tramos que se cruzan (dos personas a la vez, o un conteo sin conexión): el tiempo compartido cuenta una vez y
+    // no hay pausa negativa.
+    let finMax = t[0].fin, activo = t[0].fin - t[0].ini;
+    const pausaDesde = [];
+    const pausas = t.slice(1).map((x) => {
+      pausaDesde.push(finMax);
+      const p = Math.max(0, x.ini - finMax);
+      activo += Math.max(0, x.fin - Math.max(x.ini, finMax));
+      finMax = Math.max(finMax, x.fin);
+      return p;
+    });
+    const ini = t[0].ini, fin = Math.max(finMax, o.finishedAt || 0);
     // Tiempo sin registrar entre el último registro y el cierre que quedó como pausa (al cerrar se descuenta la gracia).
-    const cola = Math.max(0, fin - t[t.length - 1].fin);
-    return { ini, fin, total: fin - ini, activo, pausas, cola, tramos: t };
+    const cola = Math.max(0, fin - finMax);
+    return { ini, fin, total: fin - ini, activo, pausas, pausaDesde, cola, tramos: t };
   }
 
+  // Mismo tope que el servidor (n_ok en documentos.php): lo que se ve en la tablet es lo que se guarda.
+  const MAX_CANT = 10000000;
+  function topeCant(n) {
+    n = Math.max(0, Math.round(Number(n) || 0));
+    if (n > MAX_CANT) { flash(`${ic('alert')}<span>La cantidad máxima es ${MAX_CANT.toLocaleString('es-CL')}.</span>`, 'warn'); return MAX_CANT; }
+    return n;
+  }
+  // Un total escrito a mano (no un +1 o una lectura) se marca: si otra tablet cambió el mismo producto, al unir gana
+  // el total escrito (no se suman las dos diferencias, que inflaría la cantidad). Ver mergeLocal().
+  function marcarTotal(id) { if (SERVER && current) (current._fijado || (current._fijado = {}))[id] = true; }
   function setCount(item, n, { log = true } = {}) {
-    n = Math.max(0, Math.round(n));
+    n = topeCant(n);
     const prev = qty(item);
     if (n === prev) return;
     if (n) current.counts[item.id] = n; else delete current.counts[item.id];
@@ -1688,7 +1737,7 @@
     if (!e.target.classList.contains('qty')) return;
     if (e.target.dataset.xact) return; // agregado (recepción a ciegas): lo maneja onExtraChange
     const item = current.items.find((i) => i.id === e.target.closest('li').dataset.id);
-    if (item) { setCount(item, parseNum(e.target.value)); if (esCiego() && !qty(item)) pintarCiego(); }
+    if (item) { setCount(item, parseNum(e.target.value)); marcarTotal(item.id); if (esCiego() && !qty(item)) pintarCiego(); }
   });
   $('#countList').addEventListener('focusin', (e) => { if (e.target.classList.contains('qty')) e.target.select(); });
 
@@ -1751,7 +1800,7 @@
     // Se guarda una copia: si baja a 0 se quita de la lista, y "Deshacer" lo puede devolver.
     current.log.push({ t: 'e', id: ex.id, prev: ex.cantidad, copia: { ...ex } });
     const antes = ex.cantidad;
-    ex.cantidad = Math.max(0, Math.round(fn(ex.cantidad)));
+    ex.cantidad = topeCant(fn(ex.cantidad));
     audit('Cambió cantidad de producto agregado', { producto: ex.producto, sku: ex.sku || ex.codigo || null, detalle: `${antes} → ${ex.cantidad}` });
     if (!ex.cantidad) current.extras = current.extras.filter((x) => x !== ex);
     markActivity();
@@ -1769,7 +1818,7 @@
     const x = current.extras.find((y) => y.id === xid);
     if (x && b.dataset.xact === 'inc') mostrarColor(x);
   };
-  const onExtraChange = (e) => { if (e.target.dataset.xact === 'set') changeExtra(e.target.closest('li').dataset.xid, () => parseNum(e.target.value)); };
+  const onExtraChange = (e) => { if (e.target.dataset.xact === 'set') { const xid = e.target.closest('li').dataset.xid; changeExtra(xid, () => parseNum(e.target.value)); marcarTotal('x:' + xid); } };
   // En la recepción a ciegas los agregados van en la misma lista que el resto.
   for (const box of ['#extrasBox', '#countList']) { $(box).addEventListener('click', onExtraClick); $(box).addEventListener('change', onExtraChange); }
 
@@ -2490,7 +2539,7 @@
       current.contadoPor = (ult && ult.por) || (r.fields.por || '').trim();
       if (me && current.contadoPor !== me.nombre) current.cerradoPor = me.nombre;
       const tc = tiempoConteo(current);
-      audit('Finalizó conteo', { detalle: `${current.items.filter((i) => qty(i) > 0).length} productos con cantidad · ${current.items.filter((i) => !qty(i)).length} sin contar · ${current.extras.length} agregados${tc ? ` · total ${fmtDur(tc.total)}, contando ${fmtDur(tc.activo)}, ${tc.pausas.length} pausa(s)` : ''}`, duracionSeg: tc ? Math.round(tc.total / 1000) : null });
+      audit('Finalizó conteo', { detalle: `${current.items.filter((i) => qty(i) > 0).length} productos con cantidad · ${current.items.filter((i) => !qty(i)).length} sin contar · ${current.extras.length} agregados${tc ? ` · total ${fmtDur(tc.total)}, contando ${fmtDur(tc.activo)}, ${tc.pausas.filter((x) => x > 0).length} pausa(s)` : ''}`, duracionSeg: tc ? Math.round(tc.total / 1000) : null });
       try { localStorage.setItem('revision-responsable', current.contadoPor); } catch (e) { /* sin almacenamiento */ }
       if (!(await commitNow())) { current.finishedAt = null; delete current.cerradoPor; return; }
     }
@@ -2648,7 +2697,7 @@
     const span = Math.max(tc.total, 1);
     const pct = (ms) => (ms / span) * 100;
     const pausaTot = tc.pausas.reduce((s, x) => s + x, 0) + tc.cola;
-    const nPausas = tc.pausas.length + (tc.cola ? 1 : 0);
+    const nPausas = tc.pausas.filter((x) => x > 0).length + (tc.cola ? 1 : 0);
     const regs = tc.tramos.reduce((s, x) => s + (x.n || 0), 0);
     const ritmo = tc.activo >= 60000 ? regs / (tc.activo / 60000) : null;
     const maxPausa = tc.pausas.length ? Math.max(...tc.pausas) : 0;
@@ -2656,14 +2705,14 @@
     const seg = [];
     const filas = [];
     tc.tramos.forEach((x, i) => {
-      if (i) {
+      if (i && tc.pausas[i - 1] > 0) {
         const d = tc.pausas[i - 1], larga = tc.pausas.length > 1 && d === maxPausa;
         seg.push(`<span class="tl-seg pausa" style="flex-grow:${pct(d)}" title="Pausa de ${fmtDur(d)}">${pct(d) >= 9 ? `Pausa ${fmtDur(d)}` : ''}</span>`);
-        filas.push(`<li class="tl-row pausa"><i></i><b>Pausa</b><span>${hhmm(tc.tramos[i - 1].fin)}–${hhmm(x.ini)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">sin registros${larga ? ' · <em>la más larga</em>' : ''}</span></li>`);
+        filas.push(`<li class="tl-row pausa"><i></i><b>Pausa</b><span>${hhmm(tc.pausaDesde[i - 1])}–${hhmm(x.ini)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">sin registros${larga ? ' · <em>la más larga</em>' : ''}</span></li>`);
       }
       const d = x.fin - x.ini;
       seg.push(`<span class="tl-seg" style="flex-grow:${Math.max(pct(d), 1.2)}" title="Tramo ${i + 1}: ${fmtDur(d)}">${pct(d) >= 5 ? fmtDur(d) : ''}</span>`);
-      filas.push(`<li class="tl-row"><i></i><b>Tramo ${i + 1}</b><span>${hhmm(x.ini)}–${hhmm(x.fin)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">${(x.n || 0).toLocaleString('es-CL')} ${(x.n || 0) === 1 ? 'registro' : 'registros'}${x.por ? ' · ' + esc(x.por) : ''}</span></li>`);
+      filas.push(`<li class="tl-row"><i></i><b>Tramo ${i + 1}</b><span>${hhmm(x.ini)}–${hhmm(x.fin)}</span><span class="dur">${fmtDur(d)}</span><span class="muted">${(x.n || 0).toLocaleString('es-CL')} ${(x.n || 0) === 1 ? 'registro' : 'registros'}${x.por ? ' · ' + esc(x.por) : ''}${x.cont ? ' · sin conexión (hora de la tablet)' : ''}</span></li>`);
     });
     if (tc.cola) {
       const ult = tc.tramos[tc.tramos.length - 1].fin;
@@ -2844,7 +2893,7 @@
       return;
     }
     const f = res.fields;
-    const nueva = { decision: f.decision, cantidad: f.decision === 'corregida' ? Math.max(0, Math.round(parseNum(f.cantidad))) : null,
+    const nueva = { decision: f.decision, cantidad: f.decision === 'corregida' ? topeCant(parseNum(f.cantidad)) : null,
       obs: (f.obs || '').trim(), por: me.nombre, porId: me.id, ts: Date.now(), seg: (rv && rv.seg ? rv.seg : 0) + seg, origen };
     current.review = current.review || {};
     current.review[id] = nueva;
@@ -2911,6 +2960,11 @@
 
   $('#btnApprove').onclick = async () => {
     if (!current.finishedAt) return info('El conteo sigue abierto', 'Para aprobar, primero hay que cerrar el conteo.');
+    // Separación de funciones (si el administrador la exige): quien registró cantidades no aprueba. El servidor también lo revisa.
+    if (ajustes.aprobar === 'bloquear' && (current.registro || []).some((x) => x && String(x.porId) === String(me.id))) {
+      audit('Intento de aprobar lo que contó', { resultado: 'denegado' });
+      return info('Debe aprobar otra persona', 'Registraste cantidades en este documento. Según los ajustes del administrador, lo tiene que aprobar otra QF o el administrador.');
+    }
     const rows = computeResults(current);
     classifyABC(rows);
     const pend = rows.filter((r) => mustReview(r) && !r.review);
@@ -3010,15 +3064,15 @@
       ...((pr) => [[current.tipo === 'inventario' ? 'PDF cargado' : 'Pedido cargado', pr.h.cargado ? fmtDate(pr.h.cargado) : ''], ['Espera antes de contar', pr.espera !== null ? fmtDur(pr.espera) : ''],
         ['Inicio revisión QF', pr.h.revision ? fmtDate(pr.h.revision) : ''], ['Espera de revisión', pr.esperaRev !== null ? fmtDur(pr.esperaRev) : ''],
         ['Revisión de la QF', pr.revision !== null ? fmtDur(pr.revision) : ''], ['Tiempo total del proceso', pr.total !== null ? fmtDur(pr.total) : '']])(tiemposProceso(current)),
-      ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.length + (tc.cola ? 1 : 0)], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0) + tc.cola)], ['Regla de pausa', ((rg) => rg.gracia ? `más de ${rg.min} min sin registrar (los primeros ${rg.min} min cuentan como contando)` : `más de ${rg.min} min sin registrar`)(reglaPausa(current))]] : [])(tiempoConteo(current)),
+      ...((tc) => tc ? [['Tiempo total', fmtDur(tc.total)], ['Tiempo contando', fmtDur(tc.activo)], ['Pausas', tc.pausas.filter((x) => x > 0).length + (tc.cola ? 1 : 0)], ['Tiempo en pausa', fmtDur(tc.pausas.reduce((s, x) => s + x, 0) + tc.cola)], ['Regla de pausa', ((rg) => rg.gracia ? `más de ${rg.min} min sin registrar (los primeros ${rg.min} min cuentan como contando)` : `más de ${rg.min} min sin registrar`)(reglaPausa(current))]] : [])(tiempoConteo(current)),
       ['Veces reabierto', current.reopened || 0], ['Aprobado por', current.verifiedBy || ''], ['Aprobado el', current.verifiedAt ? fmtDate(current.verifiedAt) : '']];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), 'Resumen');
     const tc = tiempoConteo(current);
     if (tc) {
       const filas = [];
       tc.tramos.forEach((x, i) => {
-        if (i) filas.push({ Tipo: 'Pausa', Desde: hhmm(tc.tramos[i - 1].fin), Hasta: hhmm(x.ini), Minutos: Math.round(tc.pausas[i - 1] / 60000), Registros: '', Quién: '' });
-        filas.push({ Tipo: 'Tramo ' + (i + 1), Desde: hhmm(x.ini), Hasta: hhmm(x.fin), Minutos: Math.round((x.fin - x.ini) / 60000), Registros: x.n || 0, Quién: safeCell(x.por || '') });
+        if (i && tc.pausas[i - 1] > 0) filas.push({ Tipo: 'Pausa', Desde: hhmm(tc.pausaDesde[i - 1]), Hasta: hhmm(x.ini), Minutos: Math.round(tc.pausas[i - 1] / 60000), Registros: '', Quién: '' });
+        filas.push({ Tipo: 'Tramo ' + (i + 1) + (x.cont ? ' (sin conexión, hora de la tablet)' : ''), Desde: hhmm(x.ini), Hasta: hhmm(x.fin), Minutos: Math.round((x.fin - x.ini) / 60000), Registros: x.n || 0, Quién: safeCell(x.por || '') });
       });
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas), 'Tiempo del conteo');
     }
@@ -3097,15 +3151,18 @@
   const LOCK_KEY = 'revision-intentos-v1';
   const lockInfo = (u) => loadJSON(LOCK_KEY, {})[u] || { n: 0, hasta: 0 };
   function setLock(u, v) { const all = loadJSON(LOCK_KEY, {}); if (v) all[u] = v; else delete all[u]; try { localStorage.setItem(LOCK_KEY, JSON.stringify(all)); } catch (e) { /* sin almacenamiento */ } }
-  async function hashPass(pass, salt) {
+  // Iteraciones de PBKDF2-SHA256 (recomendación OWASP). Las cuentas antiguas no tienen 'it' y se leen con 120.000;
+  // al entrar se vuelven a cifrar con el valor actual.
+  const PBKDF2_IT = 600000;
+  async function hashPass(pass, salt, it = PBKDF2_IT) {
     if (!crypto.subtle) throw new Error('Este navegador no permite guardar contraseñas de forma segura (abre la app con https).');
     const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 120000, hash: 'SHA-256' }, key, 256);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: it, hash: 'SHA-256' }, key, 256);
     return toB64(bits);
   }
   async function makeUser({ nombre, usuario, pass, rol = 'auxiliar', sucursal = '' }) {
     const salt = randHex(16);
-    return { id: uid(), nombre: nombre.trim(), usuario: usuario.trim().toLowerCase(), rol, sucursal: sucursal.trim(), salt, hash: await hashPass(pass, salt), creado: Date.now() };
+    return { id: uid(), nombre: nombre.trim(), usuario: usuario.trim().toLowerCase(), rol, sucursal: sucursal.trim(), salt, it: PBKDF2_IT, hash: await hashPass(pass, salt), creado: Date.now() };
   }
   const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
   const rolName = (r) => ({ admin: 'Administrador', qf: 'QF', auxiliar: 'Auxiliar', sucursal: 'Auxiliar' }[r] || r);
@@ -3202,13 +3259,14 @@
         return loginError(`Demasiados intentos fallidos. Espera ${Math.ceil((lk.hasta - Date.now()) / 60000)} min y vuelve a intentar.`);
       }
       const u = users.find((x) => x.usuario === usuario);
-      if (!u || (await hashPass(pass, u.salt)) !== u.hash) {
+      if (!u || (await hashPass(pass, u.salt, u.it || 120000)) !== u.hash) {
         const n = lk.n + 1;
         setLock(usuario, { n, hasta: n >= 5 ? Date.now() + 5 * 60000 : 0 });
         audit('Inicio de sesión fallido', { usuario, resultado: 'denegado', detalle: `intento ${n}${n >= 5 ? ' · bloqueado 5 min' : ''}` });
         return loginError(n >= 5 ? 'Demasiados intentos fallidos. Espera 5 min y vuelve a intentar.' : 'Usuario o contraseña incorrectos.');
       }
       setLock(usuario, null);
+      if ((u.it || 120000) < PBKDF2_IT) { u.salt = randHex(16); u.it = PBKDF2_IT; u.hash = await hashPass(pass, u.salt); saveUsers(); }
       afterLogin(u);
     } catch (err) { loginError(err.message); }
     finally { btn.disabled = false; }
@@ -3285,6 +3343,7 @@
 
   const USO_MAPA = { guia: 'Solo guía', contar: 'Guía y cuenta' };
   const RECEPCION = { lista: 'Con lista', ciega: 'A ciegas' };
+  const APROBAR = { aviso: 'Con aviso', bloquear: 'Otra persona' };
   async function editAjustes() {
     let err = '';
     for (;;) {
@@ -3309,19 +3368,27 @@
             <label class="choice"><input type="radio" name="recepcion" value="ciega" ${ajustes.recepcion === 'ciega' ? 'checked' : ''}>
               <span><b>A ciegas</b><small>Quien recibe no ve qué trae la guía: solo escanea, y la pantalla muestra lo que va escaneando. Al terminar, la QF ve el detalle completo comparado con la guía.</small></span></label>
           </div>
+          <p class="lbl-sec"><b>Si quien aprueba también contó</b></p>
+          <div class="choice-list">
+            <label class="choice"><input type="radio" name="aprobar" value="aviso" ${ajustes.aprobar !== 'bloquear' ? 'checked' : ''}>
+              <span><b>Con aviso</b><small>Puede aprobar, pero el reporte y la bitácora marcan "Aprobó quien también contó". Útil en sucursales con una sola QF.</small></span></label>
+            <label class="choice"><input type="radio" name="aprobar" value="bloquear" ${ajustes.aprobar === 'bloquear' ? 'checked' : ''}>
+              <span><b>Otra persona</b><small>Quien registró cantidades en un documento no lo puede aprobar: debe hacerlo otra QF o el administrador.</small></span></label>
+          </div>
           ${err ? `<p class="login-error" role="alert">${esc(err)}</p>` : ''}`,
         buttons: [{ label: 'Cancelar', value: '' }, { label: 'Guardar', value: 'ok', cls: 'primary' }] });
       if (r.value !== 'ok') return;
+      const apr = r.fields.aprobar === 'bloquear' ? 'bloquear' : 'aviso';
       const p = Number(r.fields.pausaMin);
       if (!Number.isInteger(p) || p < 1 || p > 30) { err = 'Escribe un número entero de minutos entre 1 y 30.'; continue; }
       const uso = r.fields.usoMapa === 'contar' ? 'contar' : 'guia';
       const rec = r.fields.recepcion === 'ciega' ? 'ciega' : 'lista';
       const antes = { ...ajustes };
       if (SERVER) {
-        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p, usoMapa: uso, recepcion: rec } } }); setAjustes(res.ajustes); }
+        try { const res = await api('ajustes.php', { method: 'PUT', body: { ajustes: { pausaMin: p, usoMapa: uso, recepcion: rec, aprobar: apr } } }); setAjustes(res.ajustes); }
         catch (e) { err = e.message; continue; }
-      } else setAjustes({ pausaMin: p, usoMapa: uso, recepcion: rec });
-      const cambios = [p !== antes.pausaMin ? `pausa desde ${antes.pausaMin} → ${p} min` : '', uso !== antes.usoMapa ? `mapa del rack: ${USO_MAPA[antes.usoMapa]} → ${USO_MAPA[uso]}` : '', rec !== antes.recepcion ? `recepción de pedidos: ${RECEPCION[antes.recepcion]} → ${RECEPCION[rec]}` : ''].filter(Boolean);
+      } else setAjustes({ pausaMin: p, usoMapa: uso, recepcion: rec, aprobar: apr });
+      const cambios = [p !== antes.pausaMin ? `pausa desde ${antes.pausaMin} → ${p} min` : '', uso !== antes.usoMapa ? `mapa del rack: ${USO_MAPA[antes.usoMapa]} → ${USO_MAPA[uso]}` : '', rec !== antes.recepcion ? `recepción de pedidos: ${RECEPCION[antes.recepcion]} → ${RECEPCION[rec]}` : '', apr !== antes.aprobar ? `aprobar quien contó: ${APROBAR[antes.aprobar]} → ${APROBAR[apr]}` : ''].filter(Boolean);
       if (cambios.length) audit('Cambió los ajustes', { doc: null, detalle: cambios.join(' · ') });
       aplicarUsoMapa();
       return flash(`Guardado: pausa desde ${p} min · mapa del rack: ${USO_MAPA[uso].toLowerCase()} · recepción ${RECEPCION[rec].toLowerCase()}.`);
@@ -3351,11 +3418,11 @@
       } catch (e) { return info('No se cambió', esc(e.message)); }
       return info('Contraseña actualizada', byAdmin ? `${esc(u.nombre)} ya puede entrar con la nueva contraseña.` : 'Usa la nueva contraseña la próxima vez que entres.');
     }
-    if (!byAdmin && (await hashPass(f.actual, u.salt)) !== u.hash) return info('No se cambió', 'La contraseña actual no es correcta.');
+    if (!byAdmin && (await hashPass(f.actual, u.salt, u.it || 120000)) !== u.hash) return info('No se cambió', 'La contraseña actual no es correcta.');
     const pp = passProblem(f.nueva, u.usuario);
     if (pp) return info('No se cambió', pp);
     if (f.nueva !== f.nueva2) return info('No se cambió', 'Las contraseñas no coinciden.');
-    u.salt = randHex(16);
+    u.salt = randHex(16); u.it = PBKDF2_IT;
     u.hash = await hashPass(f.nueva, u.salt);
     saveUsers();
     audit(byAdmin ? 'Cambió la contraseña de otro usuario' : 'Cambió su contraseña', { detalle: byAdmin ? u.usuario : null });
@@ -3986,6 +4053,19 @@
   const mapLogRow = (x) => ({ n: +x.n, ts: +x.ts_ms, usuarioId: x.usuario_id, usuario: x.usuario, nombre: x.nombre, rol: x.rol, accion: x.accion,
     docId: x.doc_id, doc: x.doc, sucursal: x.sucursal, producto: x.producto, sku: x.sku, detalle: x.detalle,
     duracionSeg: x.duracion_seg == null ? null : +x.duracion_seg, resultado: x.resultado, equipo: x.equipo, ip: x.ip, hash: x.hash });
+  // Exportar la bitácora del servidor por páginas de 5.000 (hasta EXPORT_MAX); avisa si quedó algo fuera.
+  const EXPORT_MAX = 300000;
+  async function bajarBitacora(url) {
+    const todos = [];
+    let antes = 0;
+    for (;;) {
+      const r = await api(url + '&limite=5000' + (antes ? '&antes_de=' + antes : ''));
+      todos.push(...r.registros);
+      if (r.registros.length < 5000) return { registros: todos, cortado: false };
+      antes = r.registros[r.registros.length - 1].n;
+      if (todos.length >= EXPORT_MAX) return { registros: todos, cortado: true };
+    }
+  }
   function logQuery(extra = {}) {
     const p = new URLSearchParams();
     const add = (k, v) => { if (v) p.set(k, v); };
@@ -4116,8 +4196,11 @@
   $('#btnLogExport').onclick = async () => {
     let list = filteredLog();
     if (SERVER) {
-      try { list = (await api(logQuery({ limite: 50000, exportar: 1 }))).registros.map(mapLogRow); }
-      catch (e) { return info('No se pudo exportar', esc(e.message)); }
+      try {
+        const r = await bajarBitacora(logQuery({ exportar: 1 }));
+        list = r.registros.map(mapLogRow);
+        if (r.cortado) await info('Exportación parcial', `Se exportan los ${EXPORT_MAX.toLocaleString('es-CL')} registros más recientes. Para lo anterior, usa un filtro de fechas.`);
+      } catch (e) { return info('No se pudo exportar', esc(e.message)); }
     }
     const rows = list.map((r) => ({ 'N°': r.n || r.id, 'Fecha y hora (Santiago)': fmtDate(r.ts, true), 'Usuario': r.usuario || '', 'Nombre': r.nombre || '', 'Rol': r.rol ? rolName(r.rol) : '',
       'Acción': r.accion, 'Resultado': r.resultado || '', 'Documento': r.doc || '', 'Sucursal': r.sucursal || '', 'Producto': r.producto || '', 'Código': r.sku || '',
@@ -4163,7 +4246,7 @@
   async function exportUserData(u) {
     let rows;
     if (SERVER) {
-      try { rows = (await api('bitacora.php?limite=50000&exportar=1&usuario_id=' + encodeURIComponent(u.id))).registros.map((x) => ({ ts: +x.ts_ms, accion: x.accion, doc: x.doc, sucursal: x.sucursal, producto: x.producto, sku: x.sku, detalle: x.detalle, duracionSeg: x.duracion_seg, resultado: x.resultado, equipo: x.equipo, ip: x.ip })); }
+      try { rows = (await bajarBitacora('bitacora.php?exportar=1&usuario_id=' + encodeURIComponent(u.id))).registros.map((x) => ({ ts: +x.ts_ms, accion: x.accion, doc: x.doc, sucursal: x.sucursal, producto: x.producto, sku: x.sku, detalle: x.detalle, duracionSeg: x.duracion_seg, resultado: x.resultado, equipo: x.equipo, ip: x.ip })); }
       catch (e) { return info('No se pudo exportar', esc(e.message)); }
     } else rows = (await Bitacora.all()).filter((x) => x.usuarioId === u.id || x.usuario === u.usuario);
     const perfil = [['Nombre', u.nombre], ['Usuario', u.usuario], ['Rol', rolName(u.rol)], ['Sucursal', u.sucursal || ''], ['Exportado el', fmtDate(Date.now(), true)], ['Exportado por', me.nombre]].map(([k, v]) => [k, safeCell(v)]);
@@ -4364,7 +4447,8 @@
     // El tiempo de la contingencia queda como un tramo propio (de la primera a la última lectura). Su hora de inicio
     // identifica el envío (ver arriba).
     const t = o.tramos || (o.tramos = []);
-    t.push({ ini: c.lecturas[0].ts, fin: c.lecturas[c.lecturas.length - 1].ts, n: c.lecturas.length, por: me.nombre, pausaMin: ajustes.pausaMin });
+    // cont: contado sin conexión; sus horas son las del reloj de la tablet (el servidor no las pudo poner) y el reporte lo indica.
+    t.push({ ini: c.lecturas[0].ts, fin: c.lecturas[c.lecturas.length - 1].ts, n: c.lecturas.length, por: me.nombre, pausaMin: ajustes.pausaMin, cont: true });
     o.startedAt = o.startedAt || c.lecturas[0].ts;
     audit('Subió conteo de contingencia', { detalle: `${c.lecturas.length} lecturas · ${grupos.size} códigos/lotes (${enLista} del documento, ${fuera} fuera de la lista) · contó (declarado): ${c.quien || 'sin nombre'} · ${fmtDate(c.lecturas[0].ts)} a ${fmtDate(c.lecturas[c.lecturas.length - 1].ts)}` });
     // La contingencia se borra de la tablet solo cuando el servidor confirmó el guardado.

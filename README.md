@@ -73,6 +73,7 @@ Al recibir un pedido (o contar un inventario), encender **Colores** en la pantal
    - **Revisión aleatoria:** elige al azar N productos de los más caros, de costo medio o de los más baratos (incluidos los que no tuvieron diferencia) para recontarlos.
    - **Buscador:** encuentra cualquier producto del documento para revisarlo.
    - **Aprobar** solo se habilita cuando todas las desviaciones y la muestra aleatoria están revisadas.
+   - **Si quien aprueba también contó:** en **Ajustes del conteo** el administrador elige **Con aviso** (por defecto: puede aprobar y el reporte y la bitácora lo marcan; útil con una sola QF en la sucursal) u **Otra persona** (quien registró cantidades no puede aprobar ese documento; lo aprueba otra QF o el administrador).
 
 Sin costos cargados, el orden ABC y los grupos aleatorios se calculan por unidades (la app lo avisa).
 
@@ -171,7 +172,8 @@ Menú de usuario → **Bitácora** (administrador y QF), o el botón **Bitácora
 ## Seguridad
 
 - **Con servidor:** las contraseñas (8 caracteres o más) se guardan con Argon2id; las antiguas se actualizan solas al entrar. El primer administrador solo se crea con la clave de instalación (`SETUP_TOKEN`). La sesión vence además a las 14 horas de haber entrado. Hay bloqueo de 5 minutos tras 5 intentos fallidos desde un mismo equipo (por usuario e IP, así nadie puede bloquear a otra persona desde otro lugar) de 15 minutos para una IP con 20 intentos fallidos en cualquier cuenta y de 15 minutos para una cuenta con 30 fallidos desde cualquier lugar, cierre de sesión tras 30 minutos sin uso, cookie de sesión protegida (HttpOnly, SameSite, Secure) y token CSRF. Los permisos se validan en el servidor: el auxiliar nunca recibe cantidades ni costos, y aprobar exige que todo esté revisado. La bitácora no se puede modificar ni borrar, ni siquiera desde la base de datos (triggers y permisos mínimos); la hora la pone el servidor y la tablet no puede escribir sus hitos ("Servidor: …"). Un documento aprobado no se puede cambiar sin reabrirlo.
-- **Sin servidor:** las contraseñas se cifran con PBKDF2 en el equipo. Sirve para una tablet compartida, pero alguien con conocimientos técnicos y acceso físico a la tablet podría borrar los datos del navegador.
+- Con servidor, además: las fotos de evidencia se guardan sin metadatos (ubicación, equipo); el id de sesión se guarda como hash en la base; si dos tablets escriben el total del mismo producto, queda el último total (no la suma) y la segunda tablet recibe aviso.
+- **Sin servidor:** las contraseñas se cifran con PBKDF2 (600.000 iteraciones; las antiguas se actualizan al entrar) en el equipo. Sirve para una tablet compartida, pero alguien con conocimientos técnicos y acceso físico a la tablet podría borrar los datos del navegador.
 - En los dos modos hay política de seguridad de contenido (CSP). Las librerías van incluidas en la app (`vendor/`), sin depender de un CDN; solo el lector de fotos se descarga, con verificación de integridad (SRI). Las exportaciones a Excel/CSV neutralizan fórmulas escondidas.
 - Con servidor: quién contó, quién revisó y a qué hora lo registra el servidor. Eliminar un documento deja una copia recuperable. Hay topes de tamaño y frecuencia (ver DEPLOY.md).
 - La fuente (Roboto) va incluida en la app: no se pide nada a Google Fonts, así que la IP de las tablets no llega a terceros (salvo el lector de fotos, que se baja la primera vez). La app no se abre dentro de un marco de otra página.
@@ -183,7 +185,7 @@ Si al abrir la app el servidor no responde, aparece **Sin conexión con el servi
 
 - Se escanea igual (pistola, cámara o foto) y cada lectura queda guardada en la tablet, aunque se apague o se recargue. Es a ciegas: solo se ven los códigos leídos y cuántas veces.
 - Se anota quién cuenta (nombre y apellido). **Deshacer último** quita la última lectura.
-- Cuando vuelve la conexión (**Reintentar conexión**), se entra con el usuario y la app ofrece sumar ese conteo a un pedido o inventario **abierto de la sucursal**. Las cantidades se suman a lo ya contado; lo que no está en el documento queda como agregado. Queda en la bitácora ("Subió conteo de contingencia") a nombre de quien entró, con el nombre declarado y el rango de horas.
+- Cuando vuelve la conexión (**Reintentar conexión**), se entra con el usuario y la app ofrece sumar ese conteo a un pedido o inventario **abierto de la sucursal**. Las cantidades se suman a lo ya contado; lo que no está en el documento queda como agregado. Queda en la bitácora ("Subió conteo de contingencia") a nombre de quien entró, con el nombre declarado y el rango de horas. En el reporte, ese tramo dice "sin conexión (hora de la tablet)", porque sus horas las puso el reloj de la tablet.
 - Si no hay un documento abierto, el conteo sigue guardado en la tablet hasta que se cree uno. También se puede descartar (queda en la bitácora).
 
 ## Vencimiento (lo audita la QF)

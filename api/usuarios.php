@@ -53,9 +53,10 @@ if ($m === 'PUT') {
 if ($m === 'DELETE') {
     if ($id === $me['id']) fail('No puedes eliminar tu propio usuario.');
     if ($u['rol'] === 'admin' && (int) q('SELECT COUNT(*) c FROM usuarios WHERE rol = "admin" AND activo = 1')->fetch()['c'] < 2) fail('Debe quedar al menos un administrador.');
-    // Se desactiva (no se borra) para conservar la trazabilidad de sus conteos y la bitácora.
+    // Se desactiva (no se borra) para conservar la trazabilidad de sus conteos y la bitácora. La clave se borra ya (no
+    // sirve para nada); nombre y sucursal se anonimizan con depurar.php al cumplir el plazo de conservación.
     // (El nombre se acorta para que quepa con el sufijo en los 64 caracteres; antes fallaba con nombres largos.)
-    q('UPDATE usuarios SET activo = 0, usuario = CONCAT(LEFT(usuario, 55), "#", ?) WHERE id = ?', [substr(rand_id(4), 0, 8), $id]);
+    q('UPDATE usuarios SET activo = 0, clave_hash = "", usuario = CONCAT(LEFT(usuario, 55), "#", ?) WHERE id = ?', [substr(rand_id(4), 0, 8), $id]);
     q("DELETE FROM sesiones WHERE datos LIKE ?", ['%uid|s:' . strlen($id) . ':"' . $id . '"%']);
     audit_server('Eliminó usuario', ['detalle' => "{$u['usuario']} · {$u['rol']}"]);
     out(['ok' => true]);

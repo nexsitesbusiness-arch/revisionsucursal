@@ -113,8 +113,11 @@ Abrir la URL de Cloud Run: la app pide **crear el administrador** y la **clave d
 ### 2.5 Respaldos
 
 ```bash
-gcloud sql instances patch revision-db --backup-start-time=03:00 --enable-point-in-time-recovery
+gcloud sql instances patch revision-db --backup-start-time=03:00 --enable-point-in-time-recovery --retained-backups-count=30
 ```
+
+- **Objetivo propuesto (a confirmar por la empresa):** perder como máximo 5 minutos de datos (RPO, lo da la recuperación a un momento dado) y volver a funcionar en menos de 4 horas (RTO). Mientras tanto, las tablets cuentan sin conexión (conteo de contingencia). **Probar una restauración** en una instancia aparte al menos una vez al año y anotar cuánto tardó: un respaldo que nunca se restauró no está probado.
+- **Copia fuera de la instancia:** los respaldos automáticos se borran si se elimina la instancia (por eso `--deletion-protection`). Para una copia independiente, exportar una vez al mes a un bucket con retención: `gcloud sql export sql revision-db gs://BUCKET-RESPALDOS/revision-$(date +%Y%m).sql.gz --database=revision`.
 
 - **Los respaldos son confidenciales:** traen los hashes de las contraseñas, las sesiones abiertas y todos los documentos. Guardarlos solo en buckets con acceso restringido. Para una copia manual (`mysqldump`), dejar fuera las sesiones: `--ignore-table=revision.sesiones` (al restaurar, todos vuelven a iniciar sesión).
 - **Restaurar un volcado en Cloud SQL:** `mysqldump --triggers` escribe `DEFINER=root@localhost` en los triggers de la bitácora y Cloud SQL puede rechazarlo. Quitarlo antes de importar: `sed -E 's/DEFINER=`[^`]+`@`[^`]+`//g' respaldo.sql > respaldo-sin-definer.sql`, y después revisar que los triggers existan (`SHOW TRIGGERS LIKE 'bitacora';`). Con la restauración desde la consola (respaldo automático) no hace falta.
@@ -134,6 +137,9 @@ Con el resumen en `NULL`, la lista lo calcula desde los datos del documento. Ano
 | Qué | Tope | Respuesta |
 |---|---|---|
 | Tamaño de una solicitud | 2 MB (documentos 16 MB, maestro 30 MB) | 413 |
+| Documento o maestro guardado | `max_allowed_packet` de la base menos 1 MB (64 MB en MySQL 8 de Cloud SQL; 16 MB en MariaDB local). No bajarlo de 32 MB en producción | 413 (la tablet conserva lo contado) |
+| Cantidades | entre 0 y 10.000.000; la tablet avisa si se pasa (el servidor guarda lo mismo que ve la tablet) | — |
+| Exportar la bitácora | por páginas de 5.000; hasta 300.000 registros por archivo (con filtro de fechas para más) | — |
 | Guardar documentos | 600 por minuto por persona | 429 (la tablet guarda y reintenta sola) |
 | Fotos de evidencia | 200 por minuto por persona; 150 fotos y 250 MB por documento | 429 / 413 |
 | Bitácora desde la tablet | 10.000 eventos por hora por persona | 429 (la tablet reintenta) |
@@ -143,6 +149,10 @@ Con el resumen en `NULL`, la lista lo calcula desde los datos del documento. Ano
 | Sesión | se cierra a los 30 min sin uso y a las 14 horas de haber entrado | 401 |
 
 Los excesos quedan una vez en la bitácora ("Demasiadas solicitudes"). Las visitas sin iniciar sesión no crean filas en `sesiones`.
+
+**Al publicar esta versión todos vuelven a iniciar sesión una vez:** el id de sesión ahora se guarda como hash en la base (quien lea la tabla o un respaldo no puede usar las sesiones), así que las sesiones abiertas antes dejan de valer.
+
+Las **fotos de evidencia** se guardan sin metadatos (ubicación GPS, modelo del equipo, fecha): el servidor los quita sin volver a comprimir la imagen.
 
 Los errores del servidor responden con un **número de referencia** ("Referencia: …"). En los registros de Cloud Run (Logging), buscar `ref=ESE_NUMERO`: ahí está el usuario, la ruta y el detalle.
 
@@ -202,6 +212,19 @@ La política de privacidad dice que la bitácora se conserva 2 años. Como la bi
 4. **Revisar un tramo archivado:** bajar el archivo del bucket (`tramos/bitacora_DESDE-HASTA.jsonl`) y correr `php servidor/depurar.php --verificar-archivo=ARCHIVO` con acceso a la base: revisa la cadena del archivo y que coincida con lo guardado en `bitacora_tramos`.
 
 Todo queda en la bitácora ("Servidor: tramo de la bitácora archivado", "Servidor: depuración por plazo de conservación").
+
+### 2.9 Actualizar la imagen base (una vez al mes)
+
+El `Dockerfile` fija la imagen de PHP por su huella (`@sha256:…`), así cada construcción usa la misma. Dependabot (`.github/dependabot.yml`) propone una actualización al mes; si no aparece, actualizarla a mano:
+
+```bash
+docker pull mirror.gcr.io/library/php:8.3-apache
+docker image inspect mirror.gcr.io/library/php:8.3-apache --format '{{index .RepoDigests 0}}'   # copiar la huella al Dockerfile
+```
+
+Después, correr las pruebas (sección 3) y publicar. Para revisar fallas conocidas de la imagen, activar el escaneo de vulnerabilidades de Artifact Registry (`gcloud services enable containerscanning.googleapis.com`) y construir con Cloud Build en Artifact Registry. PHP 8.3 tiene parches de seguridad hasta el 31-12-2027: planificar el paso a 8.4 antes.
+
+Las librerías de `vendor/` se revisan solas una vez al mes contra la base de avisos OSV (`.github/workflows/avisos.yml`, inventario en `vendor/sbom.cdx.json`). Si GitHub avisa que esa revisión falló, hay un aviso nuevo que revisar.
 
 ## 3. Pruebas antes de cada publicación
 

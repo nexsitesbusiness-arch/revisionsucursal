@@ -115,13 +115,14 @@ if ($m === 'GET') {
         ]);
     }
 
-    $limit = max(1, min(50000, (int) ($_GET['limite'] ?? 200)));
+    // Exportar va por páginas de hasta 5.000 (la app las pide con antes_de): así no se agota la memoria de PHP.
+    $limit = max(1, min(5000, (int) ($_GET['limite'] ?? 200)));
     $pp = $p;
     $sql = 'SELECT n, ts_ms, usuario_id, usuario, nombre, rol, accion, doc_id, doc, sucursal, producto, sku, detalle, duracion_seg, resultado, equipo, ip, hash FROM bitacora' . $W;
     if (!empty($_GET['antes_de'])) { $sql .= ($W ? ' AND' : ' WHERE') . ' n < ?'; $pp[] = (int) $_GET['antes_de']; }
     $rows = q($sql . " ORDER BY n DESC LIMIT $limit", $pp)->fetchAll();
     $stats = null;
-    if (empty($_GET['antes_de'])) {
+    if (empty($_GET['antes_de']) && empty($_GET['exportar'])) {
         // Indicadores del filtro completo (no solo de la página).
         // Sin fecha ni documento, los indicadores son de hoy (hora de Santiago): sobre todo el historial tardarían segundos
         // con millones de registros. Con una fecha elegida o un documento, son de ese filtro.
@@ -141,9 +142,10 @@ if ($m === 'GET') {
         // Total: la bitácora solo crece y n es correlativo, así que el último n es el total (sin recorrer la tabla).
         $stats['total'] = (int) (q('SELECT MAX(n) c FROM bitacora')->fetch()['c'] ?? 0);
         $stats['periodo'] = $periodo;
-        if (empty($_GET['exportar'])) audit_server('Vio la bitácora', ['doc_id' => $_GET['doc'] ?? null, 'detalle' => $W ? 'con filtros' : null]);
+        audit_server('Vio la bitácora', ['doc_id' => $_GET['doc'] ?? null, 'detalle' => $W ? 'con filtros' : null]);
     }
-    if (!empty($_GET['exportar'])) audit_server('Exportó la bitácora', ['detalle' => count($rows) . ' registros' . ($W ? ' · con filtros' : '')]);
+    // Exportar: se registra una vez, al pedir la primera página (las siguientes llevan antes_de).
+    if (!empty($_GET['exportar']) && empty($_GET['antes_de'])) audit_server('Exportó la bitácora', ['detalle' => 'desde el registro ' . ($rows ? $rows[0]['n'] : 0) . ($W ? ' · con filtros' : '')]);
     out(['ok' => true, 'registros' => $rows, 'stats' => $stats]);
 }
 fail('Método no permitido.', 405);

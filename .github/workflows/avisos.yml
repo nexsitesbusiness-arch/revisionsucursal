@@ -1,0 +1,18 @@
+# Revisa una vez al mes (y en cada cambio) si salieron avisos de seguridad para las librerías incluidas.
+# Si hay uno nuevo, esta revisión falla y GitHub avisa por correo; la publicación de la demo no depende de ella.
+name: Avisos de seguridad de librerías
+on:
+  push:
+    paths: ['vendor/**', '.github/workflows/avisos.yml', 'servidor/tests/avisos_dependencias.sh']
+  schedule:
+    - cron: '17 11 3 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  avisos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Consultar OSV
+        run: bash servidor/tests/avisos_dependencias.sh

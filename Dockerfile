@@ -1,6 +1,8 @@
 # Imagen para Google Cloud Run: Apache + PHP 8.3 sirviendo la app y la API.
 # La conexión a la base (Cloud SQL) se configura con variables de entorno y Secret Manager.
-FROM mirror.gcr.io/library/php:8.3-apache
+# Imagen base fija por su huella (digest): la misma en cada construcción. Para actualizarla (al menos una vez al mes,
+# por parches de seguridad), ver DEPLOY.md "Actualizar la imagen base". PHP 8.3 tiene soporte de seguridad hasta el 31-12-2027.
+FROM mirror.gcr.io/library/php:8.3-apache@sha256:358bdcd2649e07dd0a5f77e0e2790d55665685c313c138e9d3e9cd8183e3ebdc
 
 RUN docker-php-ext-install pdo_mysql opcache \
  && a2enmod headers rewrite remoteip deflate \

@@ -34,6 +34,9 @@ if ($m === 'POST') {
     // Se valida el tipo real por el contenido, no por el nombre.
     $mime = (new finfo(FILEINFO_MIME_TYPE))->buffer($raw);
     if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) fail('Solo se aceptan fotos JPG, PNG o WebP.');
+    // Sin metadatos (EXIF/XMP: ubicación GPS, equipo, fecha, a veces una miniatura): solo queda la imagen.
+    $raw = foto_sin_metadatos($raw, $mime);
+    if ($raw === null) fail('La foto no es válida.');
     // Cuota por documento.
     $uso = q('SELECT COUNT(*) AS n, COALESCE(SUM(tamano), 0) AS b FROM evidencias WHERE documento_id = ?', [$docId])->fetch();
     if ((int) $uso['n'] >= MAX_FOTOS_DOC || (int) $uso['b'] + strlen($raw) > MAX_BYTES_DOC) fail('Este documento ya tiene el máximo de fotos (' . MAX_FOTOS_DOC . ').', 413);

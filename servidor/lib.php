@@ -59,10 +59,20 @@ function json_in(int $max = 2 * 1024 * 1024): array {
     return $d;
 }
 // JSON para guardar: si algo no se puede convertir, se detiene (nunca se guarda un documento vacío).
+// Tope para guardar un JSON: lo que deja la base (max_allowed_packet) menos 1 MB para el resto de la consulta.
+// (64 MB en MySQL 8 de Cloud SQL; 16 MB en MariaDB local.)
+function json_max_guardar(): int {
+    static $max = null;
+    if ($max === null) $max = max(8 * 1024 * 1024, (int) (q('SELECT @@max_allowed_packet AS m')->fetch()['m'] ?? 0) - 1024 * 1024);
+    return $max;
+}
 function json_guardar($v): string {
     try { $j = json_encode($v, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR); }
     catch (JsonException $e) { fail('No se pudo guardar: hay datos que no son válidos.', 400); }
     if ($j === '' || $j === 'null') fail('No se pudo guardar: el documento quedó vacío.', 400);
+    // Por debajo de max_allowed_packet: sin esto, la base corta la conexión ("server has gone away") y se respondía 500.
+    // La app trata el 413 conservando lo contado.
+    if (strlen($j) > json_max_guardar()) fail('El documento es demasiado grande para guardarlo.', 413);
     return $j;
 }
 function method(): string { return $_SERVER['REQUEST_METHOD'] ?? 'GET'; }
@@ -111,26 +121,28 @@ function q(string $sql, array $p = []): PDOStatement { $st = db()->prepare($sql)
 // (así nadie llena la tabla con peticiones anónimas); su token CSRF va en la cookie REVCSRF (ver csrf_token()).
 // validateId: con use_strict_mode, un identificador que no existe en la base (p. ej. uno elegido por un atacante)
 // se reemplaza por uno nuevo.
+// En la base se guarda el hash del id de sesión, no el id: quien lea la tabla (o un respaldo) no puede usar las sesiones.
+function sesion_clave(string $id): string { return hash('sha256', $id); }
 class DbSession implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface {
     private array $habia = [];
     public function open($path, $name): bool { return true; }
     public function close(): bool { return true; }
     public function read($id): string|false {
-        $r = q('SELECT datos FROM sesiones WHERE id = ?', [$id])->fetch();
+        $r = q('SELECT datos FROM sesiones WHERE id = ?', [sesion_clave($id)])->fetch();
         if ($r) $this->habia[$id] = true;
         return $r ? $r['datos'] : '';
     }
     public function write($id, $data): bool {
         if (!preg_match('/(^|;)uid\|/', $data)) {
-            if (isset($this->habia[$id])) q('DELETE FROM sesiones WHERE id = ?', [$id]);
+            if (isset($this->habia[$id])) q('DELETE FROM sesiones WHERE id = ?', [sesion_clave($id)]);
             return true;
         }
-        q('INSERT INTO sesiones (id, datos, actualizado) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE datos = VALUES(datos), actualizado = VALUES(actualizado)', [$id, $data, time()]);
+        q('INSERT INTO sesiones (id, datos, actualizado) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE datos = VALUES(datos), actualizado = VALUES(actualizado)', [sesion_clave($id), $data, time()]);
         return true;
     }
-    public function validateId($id): bool { return (bool) q('SELECT 1 FROM sesiones WHERE id = ?', [$id])->fetch(); }
+    public function validateId($id): bool { return (bool) q('SELECT 1 FROM sesiones WHERE id = ?', [sesion_clave($id)])->fetch(); }
     public function updateTimestamp($id, $data): bool { return $this->write($id, $data); }
-    public function destroy($id): bool { q('DELETE FROM sesiones WHERE id = ?', [$id]); return true; }
+    public function destroy($id): bool { q('DELETE FROM sesiones WHERE id = ?', [sesion_clave($id)]); return true; }
     public function gc($max): int|false { return q('DELETE FROM sesiones WHERE actualizado < ?', [time() - IDLE_SECONDS * 2])->rowCount(); }
 }
 function start_session(): void {
@@ -394,18 +406,39 @@ function audit_server(string $accion, array $e = []): void {
         'ip' => client_ip(),
     ];
     $pdo = db();
-    // Un registro a la vez, para que la cadena de hash no se cruce.
-    $lock = q("SELECT GET_LOCK('revision_bitacora', 10) AS l")->fetch();
-    try {
-        $prev = q('SELECT n, hash FROM bitacora ORDER BY n DESC LIMIT 1')->fetch();
-        $row['n'] = $prev ? ((int) $prev['n'] + 1) : 1;
-        $row['hash_anterior'] = $prev ? $prev['hash'] : '';
-        $row['hash'] = hash('sha256', $row['hash_anterior'] . audit_canon($row));
-        $cols = array_keys($row);
-        q('INSERT INTO bitacora (' . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')', array_values($row));
-    } finally {
-        if ($lock) q("SELECT RELEASE_LOCK('revision_bitacora')");
+    // Un registro a la vez, para que la cadena de hash no se cruce. Si el candado no se obtiene (o dos escriben a la
+    // vez por otra vía), el número repetido choca con el índice único y se reintenta: ningún evento se pierde en silencio.
+    for ($intento = 1; ; $intento++) {
+        $lock = (int) (q("SELECT GET_LOCK('revision_bitacora', 10) AS l")->fetch()['l'] ?? 0) === 1;
+        try {
+            $prev = q('SELECT n, hash FROM bitacora ORDER BY n DESC LIMIT 1')->fetch();
+            $row['n'] = $prev ? ((int) $prev['n'] + 1) : 1;
+            $row['hash_anterior'] = $prev ? $prev['hash'] : '';
+            $row['hash'] = hash('sha256', $row['hash_anterior'] . audit_canon($row));
+            $cols = array_keys($row);
+            q('INSERT INTO bitacora (' . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')', array_values($row));
+            return;
+        } catch (PDOException $e) {
+            // 23000 = clave repetida (otro escribió el mismo n): se reintenta con el siguiente.
+            if ($e->getCode() !== '23000' || $intento >= 5) throw $e;
+            usleep(random_int(5000, 40000));
+        } finally {
+            if ($lock) q("SELECT RELEASE_LOCK('revision_bitacora')");
+        }
     }
+}
+
+// ---------- Ajustes del proceso (api/ajustes.php los cambia) ----------
+const AJUSTES_DEF = ['pausaMin' => 5, 'usoMapa' => 'guia', 'recepcion' => 'lista', 'aprobar' => 'aviso'];
+function ajustes_leer(): array {
+    $r = q('SELECT valor FROM configuracion WHERE clave = "ajustes"')->fetch();
+    $a = $r ? (json_decode($r['valor'], true) ?: []) : [];
+    return [
+        'pausaMin' => (int) ($a['pausaMin'] ?? AJUSTES_DEF['pausaMin']),
+        'usoMapa' => ($a['usoMapa'] ?? '') === 'contar' ? 'contar' : 'guia',
+        'recepcion' => ($a['recepcion'] ?? '') === 'ciega' ? 'ciega' : 'lista',
+        'aprobar' => ($a['aprobar'] ?? '') === 'bloquear' ? 'bloquear' : 'aviso',
+    ];
 }
 
 // ---------- Documentos ----------
@@ -489,4 +522,76 @@ function doc_estado(array $d): string {
     if (!empty($d['verifiedAt'])) return 'aprobado';
     if (!empty($d['finishedAt'])) return 'finalizado';
     return 'abierto';
+}
+
+// ---------- Fotos ----------
+// Quita los metadatos de una foto sin volver a comprimirla (no necesita GD): en JPEG los segmentos APP1-APP15 y
+// comentarios; en PNG los textos, EXIF y hora; en WebP los bloques EXIF y XMP. Devuelve null si el archivo está mal formado.
+function foto_sin_metadatos(string $b, string $mime): ?string {
+    $len = strlen($b);
+    if ($mime === 'image/jpeg') {
+        // Se quitan APP1 (EXIF/XMP), APP3-APP13, APP15 y comentarios; quedan APP0 (JFIF), APP2 (perfil de color) y APP14
+        // (Adobe, necesario para fotos CMYK). Se recorre también lo que viene después de cada imagen comprimida (las
+        // progresivas tienen varias) y se corta en el primer fin de imagen: lo pegado después (video de "foto en
+        // movimiento", segunda imagen con su EXIF) no se guarda.
+        if ($len < 4 || substr($b, 0, 2) !== "\xFF\xD8") return null;
+        $out = "\xFF\xD8"; $i = 2;
+        while ($i + 2 <= $len) {
+            if ($b[$i] !== "\xFF") return null;
+            $m = ord($b[$i + 1]);
+            if ($m === 0xFF) { $i++; continue; }                       // relleno
+            if ($m === 0xD9) return $out . "\xFF\xD9";
+            if (($m >= 0xD0 && $m <= 0xD7) || $m === 0x01) { $out .= substr($b, $i, 2); $i += 2; continue; }
+            if ($i + 4 > $len) return null;
+            $l = (ord($b[$i + 2]) << 8) | ord($b[$i + 3]);
+            if ($l < 2 || $i + 2 + $l > $len) return null;
+            $quitar = ($m >= 0xE1 && $m <= 0xEF && $m !== 0xE2 && $m !== 0xEE) || $m === 0xFE;
+            if (!$quitar) $out .= substr($b, $i, 2 + $l);
+            $i += 2 + $l;
+            if ($m === 0xDA) {
+                // Datos comprimidos: siguen hasta un marcador que no sea FF00 (byte escapado) ni RSTn.
+                $j = $i;
+                while (true) {
+                    $j = strpos($b, "\xFF", $j);
+                    if ($j === false || $j + 1 >= $len) return null;
+                    $n = ord($b[$j + 1]);
+                    if ($n === 0x00 || ($n >= 0xD0 && $n <= 0xD7) || $n === 0xFF) { $j += ($n === 0xFF ? 1 : 2); continue; }
+                    break;
+                }
+                $out .= substr($b, $i, $j - $i);
+                $i = $j;
+            }
+        }
+        return null;
+    }
+    if ($mime === 'image/png') {
+        if ($len < 8 || substr($b, 0, 8) !== "\x89PNG\r\n\x1a\n") return null;
+        $out = substr($b, 0, 8); $i = 8;
+        while ($i + 12 <= $len) {
+            $l = unpack('N', substr($b, $i, 4))[1];
+            if ($l > $len - $i - 12) return null;
+            $tipo = substr($b, $i + 4, 4);
+            if (!in_array($tipo, ['tEXt', 'zTXt', 'iTXt', 'eXIf', 'tIME'], true)) $out .= substr($b, $i, 12 + $l);
+            $i += 12 + $l;
+            if ($tipo === 'IEND') return $out;
+        }
+        return null;
+    }
+    if ($mime === 'image/webp') {
+        if ($len < 12 || substr($b, 0, 4) !== 'RIFF' || substr($b, 8, 4) !== 'WEBP') return null;
+        $cuerpo = ''; $i = 12;
+        $len = min($len, 8 + unpack('V', substr($b, 4, 4))[1]);  // lo que venga después del tamaño declarado no es parte
+        while ($i + 8 <= $len) {
+            $tipo = substr($b, $i, 4);
+            $l = unpack('V', substr($b, $i + 4, 4))[1];
+            $tot = 8 + $l + ($l & 1);
+            if ($l > $len - $i - 8) return null;
+            $chunk = substr($b, $i, min($tot, $len - $i));
+            if ($tipo === 'VP8X' && $l >= 1) $chunk[8] = chr(ord($chunk[8]) & ~0x0C); // sin las marcas de EXIF (0x08) y XMP (0x04)
+            if ($tipo !== 'EXIF' && $tipo !== 'XMP ') $cuerpo .= $chunk;
+            $i += $tot;
+        }
+        return 'RIFF' . pack('V', 4 + strlen($cuerpo)) . 'WEBP' . $cuerpo;
+    }
+    return null;
 }
