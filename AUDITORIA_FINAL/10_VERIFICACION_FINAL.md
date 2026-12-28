@@ -14,9 +14,14 @@
 | 10 | Errores conocidos documentados | Cumplido | `06`, riesgos residuales; `09`, pendientes reales |
 | 11 | Pruebas con evidencias | Cumplido | `05` (resultado de cada una); pruebas repetibles en `servidor/tests/` |
 | 12 | La documentación refleja el estado real | Cumplido | H-07: 41 correcciones; `CAMBIOS.md`; `CLAUDE.md` con los patrones nuevos |
-| 13 | Pruebas en GitHub antes de publicar | Ver abajo | `.github/workflows/pruebas.yml` (ahora incluye mapa del rack y AR) |
+| 13 | Pruebas en GitHub antes de publicar | Cumplido | `.github/workflows/pruebas.yml` (ahora incluye mapa del rack y AR) |
 | 14 | Publicación en producción | Bloqueado | Sin acceso a Google Cloud: `09`, punto 1 |
 
 ## Ejecución en GitHub
 
-(se completa al publicar)
+- Commit `6dd49d3`, ejecución 52293104488 de "Publicar en GitHub Pages" (28-12-2026): trabajo **pruebas** exitoso. Resultado: `Pruebas con falla: 0`, con 22 conjuntos OK: api_smoke 238 OK, contingencia, sello_depurar 30, fase0, completo con y sin servidor (58/58 y 54/54), auditoría, ciego, colores y precios en los dos modos, librerías con y sin Apache, guía, simulación, ar_matemática, **mapa_contar, mapa_guia, ar y ar_simulado (nuevos en CI)**. Trabajo **deploy** exitoso.
+- "Avisos de seguridad de librerías" (OSV), ejecución 52293104559: exitoso.
+- Demo publicada (https://nexsitesbusiness-arch.github.io/revisionsucursal/):
+  - `sw.js`, `app.js`, `index.html`, `mapa.js`, `mapa-worker.js` y `styles.css` son idénticos al repositorio (SHA-256);
+  - `AUDITORIA_FINAL/`, `CLAUDE.md`, `api/` y `vendor/sbom.cdx.json` responden 404, porque no se publican;
+  - `navegador_completo.js` contra la demo: **54 de 54 OK**.
